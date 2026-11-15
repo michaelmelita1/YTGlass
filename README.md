@@ -65,6 +65,7 @@ Hiding the tab bar on scroll and Home's spacing are always on.
   title `ELMTextNode`. Results are cached; requests are limited to 4 at once and 90 a minute.
 - `Sources/AiSList.m`: ported from YTKACE v1.1.3; downloads the AiSList lists every 4 hours and leaves out feed
   sections (`YTInnerTubeCollectionViewController`) whose data names a listed channel handle or ID.
+- `Sources/YTPlusHistory.m`: a YTPlus workaround; on History (`FEhistory`) it wraps YTPlus's `-[YTInnerTubeCollectionViewController addSectionsFromArray:]` hook so Hide Shorts can't remove the videos (YouTube opens them through a co-watch command, which YTPlus takes for a Short).
 - `Sources/Settings.m`: the settings page (YouTube's own settings framework: a `'ytgl'` category added to `+[YTAppSettingsPresentationData settingsCategoryOrder]` and to YouGroupSettings' `+[YTSettingsGroupData tweaks]`, filled in `-[YTSettingsSectionItemManager updateSectionForCategory:withEntry:]`). Switches are stored in `NSUserDefaults` (`YTGlass_*` keys) and read by each feature at launch.
 - `Sources/Common.h`: the shared runtime hook helper and the functions the files share.
 
@@ -72,6 +73,7 @@ Pure Objective-C runtime swizzling, no CydiaSubstrate/ElleKit dependency. See `L
 
 ## Changelog
 
+- **0.2.5**: the History tab shows its videos again when YTPlus's Hide Shorts is on (YTPlus took every History video for a Short).
 - **0.2.4**: Native Glass Menu: iOS's own menu for a long press on a video and its ⋯ button (with YouTube's and YTPlus's items); the ⋯ below the player is hidden.
 - **0.2.3**: Hide Navigation bar uses iOS's own soft scroll edge under the status bar instead of a hand-made blur.
 - **0.2.2**: the tab bar no longer comes up over the video page when the list under a video is scrolled; Hide Navigation bar leaves the page alone in full screen landscape (it could get into a layout loop with YouTube behind the player, making it lag).
