@@ -108,6 +108,10 @@ switch at launch, so changes apply after a restart (the page's bottom row says s
   (`navigationEndpoint.browseEndpoint.browseId`) of `YTHeaderContentComboViewController` / `YTBrowseViewController`
   (FEwhat_to_watch, FEsubscriptions, FEhistory, VLWL for Watch later). HideTopBar and HomeSpacing use it.
 - YTPlus places its UITabBar without `-setFrame:`; the separate search button narrows it on YTPivotBarView layout.
+- YTPlus's "Hide Shorts" (`hideShorts`) filters items in its `-[YTInnerTubeCollectionViewController addSectionsFromArray:]`
+  hook (`removeObjectsAtIndexes:` on each section's `contentsArray`). In 21.43.5 History's videos open through a co-watch
+  command, not a plain watch link, so it removed them all; `YTPlusHistory.m` (hooked after start-up, so it wraps YTPlus's
+  hook) keeps them on FEhistory (the collection view controller's `browseID`).
 - `+[YTFrostedGlassView liquidGlassEffect]` just returns nil: PlayerGlass puts a UIGlassEffect (capsule) on each
   YTFrostedGlassView's `blurEffectView` itself and hides its `overlayView`.
 - The player's quality label is empty until YouQuality fills it in (YouQuality/YTVideoOverlay, not ours).
