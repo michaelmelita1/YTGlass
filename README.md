@@ -54,7 +54,8 @@ Hiding the tab bar on scroll and Home's spacing are always on.
 - `Sources/SystemTabBar.m`: a `UITabBarController` of YTGlass's over `YTAppView` (empty, see-through pages; only the
   bar takes touches), with YTPlus's tab items and iOS 27's `prominentTabIdentifier` for the search circle. Choosing a
   tab chooses it on YTPlus's bar; it hides with `YTPivotBarView`. Holding Home sends YouTube's
-  `+[YTICommand applicationSettingsNavigationEndpoint]`.
+  `+[YTICommand applicationSettingsNavigationEndpoint]`. Tapping the chosen tab again scrolls the largest list on screen
+  to the top with UIScrollView's `_scrollToTopIfPossible:` (what a status bar tap uses).
 - `Sources/NativeMenus.m`: when YouTube's `YTDefaultSheetController` presents a video's menu during a long press or
   from a ⋯ (`forcedSheetStyle` 1), its `YTActionSheetAction`s (title and icon from each action's button) become a
   `UIMenu`, opened at the finger with `UIContextMenuInteraction`'s `_presentMenuAtLocation:` in a small window of its
@@ -73,6 +74,7 @@ Pure Objective-C runtime swizzling, no CydiaSubstrate/ElleKit dependency. See `L
 
 ## Changelog
 
+- **0.2.6**: with the Liquid Glass Tab Bar, tapping the tab you're on scrolls its page back to the top.
 - **0.2.5**: the History tab shows its videos again when YTPlus's Hide Shorts is on (YTPlus took every History video for a Short).
 - **0.2.4**: Native Glass Menu: iOS's own menu for a long press on a video and its ⋯ button (with YouTube's and YTPlus's items); the ⋯ below the player is hidden.
 - **0.2.3**: Hide Navigation bar uses iOS's own soft scroll edge under the status bar instead of a hand-made blur.

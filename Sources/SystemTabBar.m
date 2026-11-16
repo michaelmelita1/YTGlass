@@ -14,6 +14,7 @@
 // - Every tab YTPlus shows is shown: iOS's limit (four beside the search circle, five without, then its own "More"
 //   tab) is raised with -[UITabBarController _setMaximumNumberOfItems:], and the tabs narrow to fit. Should that ever
 //   be refused, the tabs past iOS's limit are left out rather than put under "More".
+// - Tapping the chosen tab again takes its page back to the top.
 // - Holding the first tab opens YouTube's settings, through YouTube's own command,
 //   +[YTICommand applicationSettingsNavigationEndpoint].
 // - The mini player fix (TabBarAutoHide.m) comes with it, under the same switch (Liquid Glass Tab Bar).
@@ -209,6 +210,32 @@ static NSArray<UIView *> *STTabButtons(UITabBar *tabBar) {
     return buttons;
 }
 
+// A second tap on the chosen tab: the page under it goes back to the top, as a tap on the status bar does (YouTube's
+// own bar doesn't, and neither do YTPlus's tabs). The page is the largest list on screen that scrolls up and down,
+// outside the player.
+static void STScrollToTop(UIView *bar) {
+    UIWindow *window = bar.window;
+    if (window == nil) return;
+    UIScrollView *best = nil;
+    CGFloat bestArea = 0.0;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:window];
+    for (NSUInteger i = 0; i < queue.count && i < 4000; i++) {
+        UIView *view = queue[i];
+        if (view.hidden || view.alpha < 0.01 || [NSStringFromClass(view.class) containsString:@"Player"]) continue;
+        [queue addObjectsFromArray:view.subviews];
+        if (![view isKindOfClass:UIScrollView.class]) continue;
+        UIScrollView *scrollView = (UIScrollView *)view;
+        if (scrollView.contentSize.height <= CGRectGetHeight(scrollView.bounds)) continue;
+        CGRect onScreen = CGRectIntersection([scrollView convertRect:scrollView.bounds toView:window], window.bounds);
+        CGFloat area = CGRectIsNull(onScreen) ? 0.0 : CGRectGetWidth(onScreen) * CGRectGetHeight(onScreen);
+        if (area > bestArea) { best = scrollView; bestArea = area; }
+    }
+    if (best == nil) return;
+    SEL toTop = NSSelectorFromString(@"_scrollToTopIfPossible:");
+    if ([best respondsToSelector:toTop]) ((void (*)(id, SEL, BOOL))objc_msgSend)(best, toTop, YES);
+    else [best setContentOffset:CGPointMake(best.contentOffset.x, -best.adjustedContentInset.top) animated:YES];
+}
+
 @implementation STState
 
 // Holding the first tab opens YouTube's settings: a little longer than iOS's own press, with a firm tap when it opens.
@@ -232,6 +259,10 @@ static NSArray<UIView *> *STTabButtons(UITabBar *tabBar) {
     if (CACurrentMediaTime() < self.heldUntil) return NO;
     if (STIsSearchTab(tab)) {
         YTGOpenSearch(self.bar ?: controller.view);
+        return NO;
+    }
+    if (STValue(controller, @"selectedTab") == tab) {
+        STScrollToTop(self.bar);
         return NO;
     }
     NSUInteger index = [STValue(controller, @"tabs") indexOfObject:tab];
