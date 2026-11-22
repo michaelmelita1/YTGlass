@@ -107,12 +107,14 @@ switch at launch, so changes apply after a restart (the page's bottom row says s
 - Which page a header or list is on comes from the page itself: `TBHPageIdentifier` reads the browse id
   (`navigationEndpoint.browseEndpoint.browseId`) of `YTHeaderContentComboViewController` / `YTBrowseViewController`
   (FEwhat_to_watch, FEsubscriptions, FEhistory, VLWL for Watch later). HideTopBar and HomeSpacing use it.
+- Scroll tracking (TabBarAutoHide.m) hooks `-[YTAsyncCollectionView setContentOffset:]` only: Home, Subscriptions and
+  History all scroll through that class (checked 2026-11-22).
 - YTPlus places its UITabBar without `-setFrame:`; the separate search button narrows it on YTPivotBarView layout.
 - YTPlus's sleep timer countdown is YouTube's own `YTSlimStatusBarView` (54pt, in YTAppView; YouTube keeps one for the
   app and one for the player). YouTube lifts its own (invisible) bar and the mini player 20pt for it; SystemTabBar.m lifts
   the system bar with `additionalSafeAreaInsets` so the glass (`_UITabBarItemPlatterView`) ends 8pt above it. YouTube lays
-  the mini player out again on every countdown update, which undoes a transform, so while it's up TabBarAutoHide.m docks
-  the mini player by adjusting YouTube's own frame/center (8pt above the glass, or the countdown when the bar is hidden).
+  the mini player out again often, so TabBarAutoHide.m docks it by adjusting the frame/center YouTube sets (8pt
+  above the glass, the home indicator area when the bar is hidden, or the countdown); no transforms.
 - YTPlus's "Hide Shorts" (`hideShorts`) filters items in its `-[YTInnerTubeCollectionViewController addSectionsFromArray:]`
   hook (`removeObjectsAtIndexes:` on each section's `contentsArray`). In 21.43.5 History's videos open through a co-watch
   command, not a plain watch link, so it removed them all. `YTPlusHistory.m` (hooked after start-up, so it wraps YTPlus's

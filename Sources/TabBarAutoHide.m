@@ -142,13 +142,16 @@ static void TBHSetBarHidden(UIView *bar, BOOL hidden) {
     TBHAppViewCall(TBHAppView(bar), hidden ? @"hidePivotBar" : @"showPivotBar");
 }
 
-#pragma mark - The mini player follows the bar
+#pragma mark - The mini player docks above the bar
 
-// YouTube only moves its floating mini player for its own hiding of the bar (on Home), not for ours on the other
-// pages, which left a gap below it. Whoever hides or shows the bar, the mini player is moved down by the
-// bar's height above the home indicator, or back, with the bar's own animation, while it's docked at the bottom (not
-// dragged to the top); when YouTube docks it itself (after a drag) it's placed again for where the bar is.
+// The floating mini player, docked at the bottom, sits 8pt above what's below it: the system tab bar's glass while the
+// bar is shown, the home indicator area while it's hidden, and YouTube's slim status bar (YTPlus's sleep timer
+// countdown) while that's up. YouTube lays the mini player out again often (every countdown update, its own docking
+// after a drag, its own hiding of the bar on Home), so the place is applied to the frame and center YouTube sets, and
+// set again (animated, with the bar) when the bar hides or shows or the slim bar comes and goes. Not while it's being
+// dragged, nor once it's dragged up away from the bottom, nor while it grows into the player.
 static __weak UIView *TBHMini; // the mini player, recorded as it appears and moves (YTWatchFloating... hooks)
+static const CGFloat TBHMiniGap = 8.0;
 
 // The animation YouTube just added to the bar's position (on the bar or the view it moves), if any.
 static CAAnimation *TBHBarAnimation(UIView *bar) {
@@ -163,171 +166,86 @@ static CAAnimation *TBHBarAnimation(UIView *bar) {
     return nil;
 }
 
-// Where the docked mini player should sit: YouTube docks it a little above the bar's top, but measures that from the
-// shown bar or from the hidden one depending on when it docked; the shift puts it the same distance above wherever the
-// bar is now. Not docked (dragged up): no shift.
-static CGFloat TBHMiniShift(UIView *mini, UIView *bar, BOOL barHidden) {
-    UIWindow *window = mini.window;
-    if (window == nil) return 0.0;
-    CGPoint center = [mini.superview convertPoint:mini.center toView:nil]; // where YouTube put it (ignores the transform)
-    CGFloat bottom = center.y + CGRectGetHeight(mini.bounds) / 2.0;
-    CGFloat height = CGRectGetHeight(window.bounds);
-    CGFloat shownTop = height - CGRectGetHeight(bar.bounds), hiddenTop = height - window.safeAreaInsets.bottom;
-    if (bottom < shownTop - 40.0) return 0.0;
-    CGFloat gap = bottom <= shownTop + 4.0 ? shownTop - bottom : hiddenTop - bottom; // YouTube's distance to the bar
-    return (barHidden ? hiddenTop : shownTop) - gap - bottom;
-}
-
-// While YouTube's slim status bar is up (YTPlus's sleep timer countdown), YouTube lays the mini player out again on
-// every update of it, which undoes a shift; so the docked mini player is placed by its own frame instead, its bottom
-// 8pt above the lifted system bar's glass, or above the slim bar when the tab bar is hidden. NAN when it isn't up.
-static CGFloat TBHSlimDockBottom(BOOL barHidden) {
+// Where the docked mini player's bottom goes, in window points.
+static CGFloat TBHDockBottom(UIWindow *window, BOOL barHidden) {
+    CGFloat height = CGRectGetHeight(window.bounds), below = height - window.safeAreaInsets.bottom;
+    if (!barHidden) {
+        CGFloat glassTop = YTGTabBarGlassTop();
+        below = isnan(glassTop) ? height - CGRectGetHeight(TBHBar.bounds) : glassTop;
+    }
     CGFloat slimTop = YTGSlimBarTop();
-    if (isnan(slimTop)) return NAN;
-    CGFloat glassTop = barHidden ? NAN : YTGTabBarGlassTop();
-    return (isnan(glassTop) ? slimTop : MIN(glassTop, slimTop)) - 8.0;
+    if (!isnan(slimTop)) below = MIN(below, slimTop);
+    return below - TBHMiniGap;
 }
 
-// How far to move a frame (in window points, unshifted) so a docked mini player sits at the slim bar dock; 0 when
-// it isn't docked (dragged up) or the slim bar isn't up.
-static CGFloat TBHSlimDockOffset(UIView *mini, CGRect windowFrame) {
+// The finger is on it (YouTube's pan on it or a view holding it).
+static BOOL TBHMiniDragged(UIView *mini) {
+    for (UIView *view = mini; view != nil && view != mini.window; view = view.superview) {
+        for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
+            if (![recognizer isKindOfClass:UIPanGestureRecognizer.class]) continue;
+            if (recognizer.state == UIGestureRecognizerStateBegan || recognizer.state == UIGestureRecognizerStateChanged) return YES;
+        }
+    }
+    return NO;
+}
+
+// How far a mini player frame (window points) moves to dock; 0 when it isn't docked at the bottom or is being dragged.
+static CGFloat TBHDockOffset(UIView *mini, CGRect frame) {
     UIWindow *window = mini.window;
-    CGFloat dock = window ? TBHSlimDockBottom(TBHBarHidden(TBHBar)) : NAN;
-    if (isnan(dock) || CGRectGetMaxY(windowFrame) < CGRectGetHeight(window.bounds) * 0.6) return 0.0;
-    return dock - CGRectGetMaxY(windowFrame);
-}
-
-// Into the slim bar dock (or out of it, back to YouTube's place and the usual shift): the shift folded into the
-// frame, animated.
-static void TBHSlimDock(UIView *mini) {
-    CGRect shown = [mini convertRect:mini.bounds toView:nil]; // where it is on screen, shift included
-    CGFloat offset = TBHSlimDockOffset(mini, shown);
-    [mini.layer removeAnimationForKey:@"ytglass.follow"];
-    CGPoint center = mini.center;
-    center.y += mini.transform.ty + offset;
-    [UIView animateWithDuration:0.25 animations:^{
-        mini.transform = CGAffineTransformIdentity;
-        mini.center = center;
-    }];
-}
-
-static void TBHMoveMini(UIView *mini, BOOL barHidden, BOOL withBar) {
     UIView *bar = TBHBar;
-    if (mini == nil || bar == nil) return;
-    if (!isnan(TBHSlimDockBottom(barHidden))) { // the slim bar is up: placed by frame
-        TBHSlimDock(mini);
-        return;
-    }
-    CGFloat target = TBHMiniShift(mini, bar, barHidden);
-    CALayer *shown = mini.layer.presentationLayer ?: mini.layer;
-    CGFloat from = [[shown valueForKeyPath:@"transform.translation.y"] doubleValue];
-    if (fabs(from - target) < 0.5 && fabs(mini.transform.ty - target) < 0.5) return;
-    mini.transform = CGAffineTransformMakeTranslation(0.0, target);
-    // The same animation YouTube gives the bar (its duration and curve, or spring), so they move as one.
-    CAAnimation *barAnimation = withBar ? TBHBarAnimation(bar) : nil;
-    CABasicAnimation *animation = [barAnimation isKindOfClass:CABasicAnimation.class] ? [barAnimation copy] : nil; // and springs
-    if (animation == nil) {
-        CABasicAnimation *basic = [CABasicAnimation animation];
-        basic.duration = 0.25;
-        basic.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        animation = basic;
-    }
-    animation.keyPath = @"transform.translation.y";
-    animation.additive = NO;
-    animation.removedOnCompletion = YES;
-    animation.fromValue = @(from);
-    animation.toValue = @(target);
-    animation.byValue = nil;
-    [mini.layer addAnimation:animation forKey:@"ytglass.follow"];
+    if (window == nil || bar == nil || CGRectGetHeight(frame) > 200.0) return 0.0; // growing into the player
+    if (CGRectGetMaxY(frame) < CGRectGetHeight(window.bounds) * 0.6 || TBHMiniDragged(mini)) return 0.0;
+    return TBHDockBottom(window, TBHBarHidden(bar)) - CGRectGetMaxY(frame);
+}
+
+static IMP OriginalMiniSetCenter, OriginalMiniSetFrame, OriginalMiniDidMoveToWindow;
+
+// Docked again where it is now, with the bar's own animation (its duration and curve) when the bar is moving.
+static void TBHDockMini(UIView *mini, BOOL withBar) {
+    if (mini.window == nil) return;
+    CGFloat offset = TBHDockOffset(mini, [mini.superview convertRect:mini.frame toView:nil]);
+    if (fabs(offset) < 0.5) return;
+    CGPoint center = mini.center;
+    center.y += offset;
+    CAAnimation *barAnimation = withBar ? TBHBarAnimation(TBHBar) : nil;
+    NSTimeInterval duration = barAnimation.duration > 0.0 ? barAnimation.duration : 0.25;
+    [UIView animateWithDuration:duration delay:0.0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        ((void (*)(id, SEL, CGPoint))OriginalMiniSetCenter)(mini, @selector(setCenter:), center);
+    } completion:nil];
 }
 
 static IMP OriginalHidePivotBar, OriginalShowPivotBar;
 
 static void TBHHidePivotBar(UIView *self, SEL _cmd) {
     ((void (*)(id, SEL))OriginalHidePivotBar)(self, _cmd);
-    if (TBHMini.window == self.window) TBHMoveMini(TBHMini, YES, YES);
+    if (TBHMini.window == self.window) TBHDockMini(TBHMini, YES);
 }
 
 static void TBHShowPivotBar(UIView *self, SEL _cmd) {
     ((void (*)(id, SEL))OriginalShowPivotBar)(self, _cmd);
-    if (TBHMini.window == self.window) TBHMoveMini(TBHMini, NO, YES);
-}
-
-// YouTube moved the mini player (it docked after a drag, or appeared): placed again for where the bar is, once it
-// has settled (one check, pushed back while it keeps moving, so not while it's being dragged).
-static IMP OriginalMiniSetCenter, OriginalMiniDidMoveToWindow;
-static CFTimeInterval TBHMiniMovedAt;
-static BOOL TBHMiniCheckPending, TBHMiniFramed; // YouTube placed it by frame (that frame included our shift)
-
-static void TBHMiniCheck(void) {
-    CFTimeInterval wait = TBHMiniMovedAt + 0.12 - CACurrentMediaTime();
-    if (wait > 0.0) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ TBHMiniCheck(); });
-        return;
-    }
-    TBHMiniCheckPending = NO;
-    UIView *mini = TBHMini, *bar = TBHBar;
-    if (mini == nil || bar == nil) return;
-    // Placed by frame while shifted (YouTube drags it that way): where it is on screen is where YouTube wants it, so
-    // the shift is folded into its position first (nothing moves), then it's lined up with the bar as usual.
-    if (TBHMiniFramed && fabs(mini.transform.ty) > 0.5 && [mini.layer animationForKey:@"ytglass.follow"] == nil) {
-        CGPoint center = mini.center;
-        center.y += mini.transform.ty;
-        [UIView performWithoutAnimation:^{
-            mini.transform = CGAffineTransformIdentity;
-            mini.center = center;
-        }];
-    }
-    TBHMiniFramed = NO;
-    TBHMoveMini(mini, TBHBarHidden(bar), NO);
+    if (TBHMini.window == self.window) TBHDockMini(TBHMini, YES);
 }
 
 static void TBHMiniSetCenter(UIView *self, SEL _cmd, CGPoint center) {
-    if (self.window && !isnan(TBHSlimDockBottom(TBHBarHidden(TBHBar)))) { // the slim bar is up: YouTube's place, docked above it
-        if (!CGAffineTransformIsIdentity(self.transform)) {
-            [self.layer removeAnimationForKey:@"ytglass.follow"];
-            self.transform = CGAffineTransformIdentity;
-        }
-        CGRect frame = CGRectMake(center.x - CGRectGetWidth(self.bounds) / 2.0, center.y - CGRectGetHeight(self.bounds) / 2.0,
-                                  CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds));
-        center.y += TBHSlimDockOffset(self, [self.superview convertRect:frame toView:nil]);
-        ((void (*)(id, SEL, CGPoint))OriginalMiniSetCenter)(self, _cmd, center);
-        TBHMini = self;
-        return;
-    }
-    ((void (*)(id, SEL, CGPoint))OriginalMiniSetCenter)(self, _cmd, center);
     TBHMini = self;
-    TBHMiniMovedAt = CACurrentMediaTime();
-    if (TBHMiniCheckPending) return;
-    TBHMiniCheckPending = YES;
-    TBHMiniCheck();
+    CGSize size = self.bounds.size;
+    CGRect frame = CGRectMake(center.x - size.width / 2.0, center.y - size.height / 2.0, size.width, size.height);
+    if (self.superview) center.y += TBHDockOffset(self, [self.superview convertRect:frame toView:nil]);
+    ((void (*)(id, SEL, CGPoint))OriginalMiniSetCenter)(self, _cmd, center);
 }
 
-static IMP OriginalMiniSetFrame;
-
 static void TBHMiniSetFrame(UIView *self, SEL _cmd, CGRect frame) {
-    if (self.window && !isnan(TBHSlimDockBottom(TBHBarHidden(TBHBar)))) { // the slim bar is up: YouTube's place, docked above it
-        if (!CGAffineTransformIsIdentity(self.transform)) {
-            [self.layer removeAnimationForKey:@"ytglass.follow"];
-            self.transform = CGAffineTransformIdentity;
-        }
-        frame.origin.y += TBHSlimDockOffset(self, [self.superview convertRect:frame toView:nil]);
-        ((void (*)(id, SEL, CGRect))OriginalMiniSetFrame)(self, _cmd, frame);
-        TBHMini = self;
-        return;
-    }
-    ((void (*)(id, SEL, CGRect))OriginalMiniSetFrame)(self, _cmd, frame);
     TBHMini = self;
-    TBHMiniFramed = YES;
-    TBHMiniMovedAt = CACurrentMediaTime();
-    if (TBHMiniCheckPending) return;
-    TBHMiniCheckPending = YES;
-    TBHMiniCheck();
+    if (self.superview) frame.origin.y += TBHDockOffset(self, [self.superview convertRect:frame toView:nil]);
+    ((void (*)(id, SEL, CGRect))OriginalMiniSetFrame)(self, _cmd, frame);
 }
 
 static void TBHMiniDidMoveToWindow(UIView *self, SEL _cmd) {
     ((void (*)(id, SEL))OriginalMiniDidMoveToWindow)(self, _cmd);
-    if (self.window) TBHMini = self;
+    if (self.window) {
+        TBHMini = self;
+        TBHDockMini(self, NO);
+    }
 }
 
 #pragma mark - Scroll tracking (from YTKACE)
@@ -513,7 +431,8 @@ __attribute__((constructor)) static void TBHInit(void) {
     @autoreleasepool {
         TBHHookMethod(NSClassFromString(@"YTPivotBarView"), @"layoutSubviews", (IMP)TBHBarLayout, &OriginalBarLayout);
         TBHHookMethod(NSClassFromString(@"YTPivotBarItemView"), @"setSelected:", (IMP)TBHItemSetSelected, &OriginalItemSetSelected);
-        TBHHookMethod(UIScrollView.class, @"setContentOffset:", (IMP)TBHScrollSetContentOffset, &OriginalScrollSetContentOffset);
+        // Only YouTube's lists (Home, Subscriptions, History and the other feeds), not every scroll view in the app.
+        TBHHookMethod(NSClassFromString(@"YTAsyncCollectionView"), @"setContentOffset:", (IMP)TBHScrollSetContentOffset, &OriginalScrollSetContentOffset);
         if (!YTGSystemTabBarOn()) return; // the mini player fix comes with the Liquid Glass Tab Bar
         Class appView = NSClassFromString(@"YTAppView");
         TBHHookMethod(appView, @"hidePivotBar", (IMP)TBHHidePivotBar, &OriginalHidePivotBar);
@@ -525,18 +444,9 @@ __attribute__((constructor)) static void TBHInit(void) {
     }
 }
 
-// The slim bar came or went (and the system bar moved with it): into its dock, or back through the usual check.
+// The system tab bar moved (the slim bar came or went): docked again above it.
 void TBHMiniReposition(void) {
-    UIView *mini = TBHMini;
-    if (mini.window == nil) return;
-    if (!isnan(TBHSlimDockBottom(TBHBarHidden(TBHBar)))) {
-        TBHSlimDock(mini);
-        return;
-    }
-    TBHMiniMovedAt = CACurrentMediaTime();
-    if (TBHMiniCheckPending) return;
-    TBHMiniCheckPending = YES;
-    TBHMiniCheck();
+    TBHDockMini(TBHMini, NO);
 }
 
 UIView *TBHFindBar(void) {

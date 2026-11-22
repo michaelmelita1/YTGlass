@@ -526,11 +526,28 @@ static UIView *STGlass(UITabBar *tabBar) {
     return tabBar;
 }
 
-CGFloat YTGTabBarGlassTop(void) {
-    UITabBar *tabBar = STShared.controller.tabBar;
-    if (tabBar.window == nil || tabBar.hidden) return NAN;
+// Where the glass is when the bar is shown, unlifted (window points), kept from the last time it was on screen so it's
+// known while the bar is hidden.
+static CGFloat STGlassTop = NAN, STGlassBottom = NAN;
+
+static void STRememberGlass(void) {
+    UITabBarController *controller = STShared.controller;
+    UITabBar *tabBar = controller.tabBar;
+    SEL hiddenSel = NSSelectorFromString(@"isTabBarHidden");
+    BOOL hidden = tabBar.hidden || ([controller respondsToSelector:hiddenSel] && ((BOOL (*)(id, SEL))objc_msgSend)(controller, hiddenSel));
+    if (tabBar.window == nil || hidden) return;
     UIView *glass = STGlass(tabBar);
-    return CGRectGetMinY([glass convertRect:glass.bounds toView:nil]);
+    CGRect frame = [glass convertRect:glass.bounds toView:nil];
+    CGFloat lift = controller.additionalSafeAreaInsets.bottom;
+    STGlassTop = CGRectGetMinY(frame) + lift;
+    STGlassBottom = CGRectGetMaxY(frame) + lift;
+}
+
+CGFloat YTGTabBarGlassTop(void) {
+    UITabBarController *controller = STShared.controller;
+    if (controller.tabBar.window == nil) return NAN;
+    STRememberGlass();
+    return STGlassTop - controller.additionalSafeAreaInsets.bottom;
 }
 
 // Lifts the bar so its glass ends STSlimGap above the slim status bar, or lowers it back.
@@ -541,11 +558,8 @@ static void STFollowSlimBar(void) {
     if (controller == nil || tabBar.window == nil) return;
     CGFloat lift = controller.additionalSafeAreaInsets.bottom, target = 0.0;
     CGFloat slimTop = YTGSlimBarTop();
-    if (!isnan(slimTop)) {
-        UIView *glass = STGlass(tabBar);
-        CGFloat bottom = CGRectGetMaxY([glass convertRect:glass.bounds toView:nil]) + lift; // where it sits unlifted
-        target = MAX(0.0, ceil(bottom - (slimTop - STSlimGap)));
-    }
+    STRememberGlass();
+    if (!isnan(slimTop) && !isnan(STGlassBottom)) target = MAX(0.0, ceil(STGlassBottom - (slimTop - STSlimGap)));
     if (fabs(target - lift) < 0.5) return;
     [UIView animateWithDuration:0.25 animations:^{
         controller.additionalSafeAreaInsets = UIEdgeInsetsMake(0.0, 0.0, target, 0.0);
