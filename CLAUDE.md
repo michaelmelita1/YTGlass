@@ -108,10 +108,17 @@ switch at launch, so changes apply after a restart (the page's bottom row says s
   (`navigationEndpoint.browseEndpoint.browseId`) of `YTHeaderContentComboViewController` / `YTBrowseViewController`
   (FEwhat_to_watch, FEsubscriptions, FEhistory, VLWL for Watch later). HideTopBar and HomeSpacing use it.
 - YTPlus places its UITabBar without `-setFrame:`; the separate search button narrows it on YTPivotBarView layout.
+- YTPlus's sleep timer countdown is YouTube's own `YTSlimStatusBarView` (54pt, in YTAppView; YouTube keeps one for the
+  app and one for the player). YouTube lifts its own (invisible) bar and the mini player 20pt for it; SystemTabBar.m lifts
+  the system bar with `additionalSafeAreaInsets` so the glass (`_UITabBarItemPlatterView`) ends 8pt above it. YouTube lays
+  the mini player out again on every countdown update, which undoes a transform, so while it's up TabBarAutoHide.m docks
+  the mini player by adjusting YouTube's own frame/center (8pt above the glass, or the countdown when the bar is hidden).
 - YTPlus's "Hide Shorts" (`hideShorts`) filters items in its `-[YTInnerTubeCollectionViewController addSectionsFromArray:]`
   hook (`removeObjectsAtIndexes:` on each section's `contentsArray`). In 21.43.5 History's videos open through a co-watch
-  command, not a plain watch link, so it removed them all; `YTPlusHistory.m` (hooked after start-up, so it wraps YTPlus's
-  hook) keeps them on FEhistory (the collection view controller's `browseID`).
+  command, not a plain watch link, so it removed them all. `YTPlusHistory.m` (hooked after start-up, so it wraps YTPlus's
+  hook) copies History's lists (FEhistory, the collection view controller's `browseID`) before YTPlus's hook and puts the
+  videos back in YouTube's own lists at `-sectionControllersForSectionRenderers:reloadingSectionControllerByRenderer:`
+  (which YTPlus doesn't hook). 0.2.5–0.2.6 swapped in a list subclass instead; dropped as a suspect in phone crashes.
 - `+[YTFrostedGlassView liquidGlassEffect]` just returns nil: PlayerGlass puts a UIGlassEffect (capsule) on each
   YTFrostedGlassView's `blurEffectView` itself and hides its `overlayView`.
 - The player's quality label is empty until YouQuality fills it in (YouQuality/YTVideoOverlay, not ours).

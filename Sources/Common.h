@@ -29,8 +29,12 @@ extern NSString *const YTGDeArrowTitlesKey;     // DeArrow community titles (DeA
 extern NSString *const YTGDeArrowThumbnailsKey; // DeArrow thumbnails (DeArrow.m)
 extern NSString *const YTGHideAIKey;            // AiSList blocklist (AiSList.m)
 extern NSString *const YTGHideSuspectedAIKey;   // AiSList warnlist (AiSList.m)
+extern NSString *const YTGAutoSleepTimerKey;    // start YTPlus's sleep timer each night (SleepSchedule.m)
 BOOL YTGFeatureEnabled(NSString *key);
 BOOL YTGOptInEnabled(NSString *key); // off unless switched on
+// Settings.m: the automatic sleep timer's start time (minutes after midnight) and length (minutes; 0 = end of video).
+NSInteger YTGAutoSleepStartMinutes(void);
+NSInteger YTGAutoSleepLengthMinutes(void);
 // Settings.m: how search is shown (SearchButton.m).
 typedef NS_ENUM(NSInteger, YTGSearchStyle) { YTGSearchOff = 0, YTGSearchSeparate = 1, YTGSearchInTabBar = 2 };
 YTGSearchStyle YTGSearchMode(void);
@@ -58,6 +62,12 @@ void YTGOpenSearch(UIView *from);
 // SystemTabBar.m: iOS's own tab bar in place of YouTube's (and YTPlus's), with Hold Home and the mini player fix.
 extern NSString *const YTGSystemTabBarKey;
 BOOL YTGSystemTabBarOn(void);
+// SystemTabBar.m: while YouTube's slim status bar (YTPlus's sleep timer countdown) is on screen, its top and the top
+// of the system tab bar's glass, in window points (NAN when not on screen). The bar is lifted above it.
+CGFloat YTGSlimBarTop(void);
+CGFloat YTGTabBarGlassTop(void);
+// TabBarAutoHide.m: places the docked mini player again (after the system tab bar moved).
+void TBHMiniReposition(void);
 
 // HideTopBar.m: YES for a top bar (or wrapper) we made invisible. It still holds the page's search button.
 BOOL TBHTopBarHiddenByUs(UIView *view);

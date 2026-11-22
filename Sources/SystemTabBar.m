@@ -18,6 +18,9 @@
 // - Holding the first tab opens YouTube's settings, through YouTube's own command,
 //   +[YTICommand applicationSettingsNavigationEndpoint].
 // - The mini player fix (TabBarAutoHide.m) comes with it, under the same switch (Liquid Glass Tab Bar).
+// - While YouTube's slim status bar is up at the bottom (YTPlus's sleep timer countdown), the bar is lifted (the
+//   controller's additionalSafeAreaInsets) so its glass sits just above it, and the mini player follows. YouTube itself
+//   only lifts its own bar, which is invisible here.
 //
 // The UITab API is newer than the SDK this builds with, so it's used through the runtime.
 //
@@ -499,6 +502,88 @@ static void STLayout(UIView *bar) {
     STSetHidden(state, !STBarShown(bar), NO);
 }
 
+#pragma mark - YouTube's slim status bar
+
+static NSHashTable<UIView *> *STSlimBars; // YTSlimStatusBarViews (YouTube keeps one for the app and one for the player)
+static const CGFloat STSlimGap = 8.0;
+
+CGFloat YTGSlimBarTop(void) {
+    CGFloat top = NAN;
+    for (UIView *slim in STSlimBars) {
+        UIWindow *window = slim.window;
+        if (window == nil || slim.hidden || slim.alpha < 0.01) continue;
+        CGFloat y = CGRectGetMinY([slim convertRect:slim.bounds toView:nil]);
+        if (y < CGRectGetHeight(window.bounds) - 1.0 && (isnan(top) || y < top)) top = y;
+    }
+    return top;
+}
+
+// The glass the system draws for the tabs (UIKit's _UITabBarItemPlatterView), else the bar itself.
+static UIView *STGlass(UITabBar *tabBar) {
+    for (UIView *subview in tabBar.subviews) {
+        if ([NSStringFromClass(subview.class) containsString:@"PlatterView"] && CGRectGetWidth(subview.bounds) > 100.0) return subview;
+    }
+    return tabBar;
+}
+
+CGFloat YTGTabBarGlassTop(void) {
+    UITabBar *tabBar = STShared.controller.tabBar;
+    if (tabBar.window == nil || tabBar.hidden) return NAN;
+    UIView *glass = STGlass(tabBar);
+    return CGRectGetMinY([glass convertRect:glass.bounds toView:nil]);
+}
+
+// Lifts the bar so its glass ends STSlimGap above the slim status bar, or lowers it back.
+static void STFollowSlimBar(void) {
+    STState *state = STShared;
+    UITabBarController *controller = state.controller;
+    UITabBar *tabBar = controller.tabBar;
+    if (controller == nil || tabBar.window == nil) return;
+    CGFloat lift = controller.additionalSafeAreaInsets.bottom, target = 0.0;
+    CGFloat slimTop = YTGSlimBarTop();
+    if (!isnan(slimTop)) {
+        UIView *glass = STGlass(tabBar);
+        CGFloat bottom = CGRectGetMaxY([glass convertRect:glass.bounds toView:nil]) + lift; // where it sits unlifted
+        target = MAX(0.0, ceil(bottom - (slimTop - STSlimGap)));
+    }
+    if (fabs(target - lift) < 0.5) return;
+    [UIView animateWithDuration:0.25 animations:^{
+        controller.additionalSafeAreaInsets = UIEdgeInsetsMake(0.0, 0.0, target, 0.0);
+        [controller.view layoutIfNeeded];
+    }];
+    TBHMiniReposition();
+}
+
+// The slim status bar slides up from the bottom and back down, then hides: followed once per change.
+static void STSlimChanged(UIView *slim) {
+    if (STSlimBars == nil) STSlimBars = [NSHashTable weakObjectsHashTable];
+    [STSlimBars addObject:slim];
+    static BOOL pending;
+    if (pending) return;
+    pending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        pending = NO;
+        STFollowSlimBar();
+    });
+}
+
+static IMP OriginalSlimSetFrame, OriginalSlimSetCenter, OriginalSlimSetHidden;
+
+static void STSlimSetFrame(UIView *self, SEL _cmd, CGRect frame) {
+    ((void (*)(id, SEL, CGRect))OriginalSlimSetFrame)(self, _cmd, frame);
+    STSlimChanged(self);
+}
+
+static void STSlimSetCenter(UIView *self, SEL _cmd, CGPoint center) {
+    ((void (*)(id, SEL, CGPoint))OriginalSlimSetCenter)(self, _cmd, center);
+    STSlimChanged(self);
+}
+
+static void STSlimSetHidden(UIView *self, SEL _cmd, BOOL hidden) {
+    ((void (*)(id, SEL, BOOL))OriginalSlimSetHidden)(self, _cmd, hidden);
+    STSlimChanged(self);
+}
+
 #pragma mark - Hooks
 
 static IMP OriginalBarLayout, OriginalItemSetSelected, OriginalHidePivotBar, OriginalShowPivotBar, OriginalTabBarSetSelected;
@@ -582,5 +667,9 @@ __attribute__((constructor)) static void STInit(void) {
         Class appView = NSClassFromString(@"YTAppView");
         TBHHookMethod(appView, @"hidePivotBar", (IMP)STHidePivotBar, &OriginalHidePivotBar);
         TBHHookMethod(appView, @"showPivotBar", (IMP)STShowPivotBar, &OriginalShowPivotBar);
+        Class slim = NSClassFromString(@"YTSlimStatusBarView");
+        TBHHookMethod(slim, @"setFrame:", (IMP)STSlimSetFrame, &OriginalSlimSetFrame);
+        TBHHookMethod(slim, @"setCenter:", (IMP)STSlimSetCenter, &OriginalSlimSetCenter);
+        TBHHookMethod(slim, @"setHidden:", (IMP)STSlimSetHidden, &OriginalSlimSetHidden);
     }
 }

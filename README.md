@@ -27,6 +27,9 @@ Liquid Glass tweaks for YouTube builds with **YTPlus 6.0** and its Liquid Glass 
   community ones.
 - **Hide AI channels** (off by default): removes channels on the [AiSList](https://aisloplist.com) blocklist and/or
   warnlist from feeds and search.
+- **Automatic sleep timer** (off by default): from a time of day you choose until 6 am, whenever a video is playing
+  without one, YTPlus's sleep timer starts for the length you choose (15 minutes to 2 hours, or to the end of the
+  video). Turning it off yourself keeps it off for the rest of the night.
 - **Search**: Off, Separate (a round glass button next to the tab bar, the default) or Integrated (a Search
   item at the end of YTPlus's tab bar)
 - **Hide Navigation bar** (the top bar, with the status bar blur and large titles)
@@ -56,6 +59,8 @@ Hiding the tab bar on scroll and Home's spacing are always on.
   tab chooses it on YTPlus's bar; it hides with `YTPivotBarView`. Holding Home sends YouTube's
   `+[YTICommand applicationSettingsNavigationEndpoint]`. Tapping the chosen tab again scrolls the largest list on screen
   to the top with UIScrollView's `_scrollToTopIfPossible:` (what a status bar tap uses).
+  While YouTube's `YTSlimStatusBarView` (YTPlus's sleep timer countdown) is up, the bar is lifted with
+  `additionalSafeAreaInsets` so its glass sits above it, and TabBarAutoHide.m docks the mini player above both.
 - `Sources/NativeMenus.m`: when YouTube's `YTDefaultSheetController` presents a video's menu during a long press or
   from a ⋯ (`forcedSheetStyle` 1), its `YTActionSheetAction`s (title and icon from each action's button) become a
   `UIMenu`, opened at the finger with `UIContextMenuInteraction`'s `_presentMenuAtLocation:` in a small window of its
@@ -66,7 +71,8 @@ Hiding the tab bar on scroll and Home's spacing are always on.
   title `ELMTextNode`. Results are cached; requests are limited to 4 at once and 90 a minute.
 - `Sources/AiSList.m`: ported from YTKACE v1.1.3; downloads the AiSList lists every 4 hours and leaves out feed
   sections (`YTInnerTubeCollectionViewController`) whose data names a listed channel handle or ID.
-- `Sources/YTPlusHistory.m`: a YTPlus workaround; on History (`FEhistory`) it wraps YTPlus's `-[YTInnerTubeCollectionViewController addSectionsFromArray:]` hook so Hide Shorts can't remove the videos (YouTube opens them through a co-watch command, which YTPlus takes for a Short).
+- `Sources/SleepSchedule.m`: Automatic sleep timer; every 30 seconds (and when YouTube comes to the front), from the chosen time of day, starts YTPlus's own sleep timer (`+[YTPSleepTimer sharedTimer]`, `-startForSeconds:` / `-startForEndOfVideo`) for the chosen length whenever none runs and the Now Playing rate is above 0, until 6 am; a `-cancel` while it runs (YTPlus's Turn off, not the ones inside its own starts) keeps it off for the night.
+- `Sources/YTPlusHistory.m`: a YTPlus workaround; on History (`FEhistory`) it copies each section's list before YTPlus's `-[YTInnerTubeCollectionViewController addSectionsFromArray:]` hook runs, and puts back the videos Hide Shorts took out when YouTube then asks for the sections' controllers (YouTube opens History's videos through a co-watch command, which YTPlus takes for a Short).
 - `Sources/Settings.m`: the settings page (YouTube's own settings framework: a `'ytgl'` category added to `+[YTAppSettingsPresentationData settingsCategoryOrder]` and to YouGroupSettings' `+[YTSettingsGroupData tweaks]`, filled in `-[YTSettingsSectionItemManager updateSectionForCategory:withEntry:]`). Switches are stored in `NSUserDefaults` (`YTGlass_*` keys) and read by each feature at launch.
 - `Sources/Common.h`: the shared runtime hook helper and the functions the files share.
 
@@ -74,6 +80,7 @@ Pure Objective-C runtime swizzling, no CydiaSubstrate/ElleKit dependency. See `L
 
 ## Changelog
 
+- **0.2.7**: Automatic sleep timer: from a time you choose until 6 am, YTPlus's sleep timer starts by itself whenever a video plays without one (turning it off keeps it off for the night), with a choice of length; while YTPlus's countdown is on screen, the Liquid Glass Tab Bar and the mini player move up above it; the History fix no longer swaps YouTube's lists (it puts the videos back after YTPlus's filter).
 - **0.2.6**: with the Liquid Glass Tab Bar, tapping the tab you're on scrolls its page back to the top.
 - **0.2.5**: the History tab shows its videos again when YTPlus's Hide Shorts is on (YTPlus took every History video for a Short).
 - **0.2.4**: Native Glass Menu: iOS's own menu for a long press on a video and its ⋯ button (with YouTube's and YTPlus's items); the ⋯ below the player is hidden.

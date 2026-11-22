@@ -178,9 +178,46 @@ static CGFloat TBHMiniShift(UIView *mini, UIView *bar, BOOL barHidden) {
     return (barHidden ? hiddenTop : shownTop) - gap - bottom;
 }
 
+// While YouTube's slim status bar is up (YTPlus's sleep timer countdown), YouTube lays the mini player out again on
+// every update of it, which undoes a shift; so the docked mini player is placed by its own frame instead, its bottom
+// 8pt above the lifted system bar's glass, or above the slim bar when the tab bar is hidden. NAN when it isn't up.
+static CGFloat TBHSlimDockBottom(BOOL barHidden) {
+    CGFloat slimTop = YTGSlimBarTop();
+    if (isnan(slimTop)) return NAN;
+    CGFloat glassTop = barHidden ? NAN : YTGTabBarGlassTop();
+    return (isnan(glassTop) ? slimTop : MIN(glassTop, slimTop)) - 8.0;
+}
+
+// How far to move a frame (in window points, unshifted) so a docked mini player sits at the slim bar dock; 0 when
+// it isn't docked (dragged up) or the slim bar isn't up.
+static CGFloat TBHSlimDockOffset(UIView *mini, CGRect windowFrame) {
+    UIWindow *window = mini.window;
+    CGFloat dock = window ? TBHSlimDockBottom(TBHBarHidden(TBHBar)) : NAN;
+    if (isnan(dock) || CGRectGetMaxY(windowFrame) < CGRectGetHeight(window.bounds) * 0.6) return 0.0;
+    return dock - CGRectGetMaxY(windowFrame);
+}
+
+// Into the slim bar dock (or out of it, back to YouTube's place and the usual shift): the shift folded into the
+// frame, animated.
+static void TBHSlimDock(UIView *mini) {
+    CGRect shown = [mini convertRect:mini.bounds toView:nil]; // where it is on screen, shift included
+    CGFloat offset = TBHSlimDockOffset(mini, shown);
+    [mini.layer removeAnimationForKey:@"ytglass.follow"];
+    CGPoint center = mini.center;
+    center.y += mini.transform.ty + offset;
+    [UIView animateWithDuration:0.25 animations:^{
+        mini.transform = CGAffineTransformIdentity;
+        mini.center = center;
+    }];
+}
+
 static void TBHMoveMini(UIView *mini, BOOL barHidden, BOOL withBar) {
     UIView *bar = TBHBar;
     if (mini == nil || bar == nil) return;
+    if (!isnan(TBHSlimDockBottom(barHidden))) { // the slim bar is up: placed by frame
+        TBHSlimDock(mini);
+        return;
+    }
     CGFloat target = TBHMiniShift(mini, bar, barHidden);
     CALayer *shown = mini.layer.presentationLayer ?: mini.layer;
     CGFloat from = [[shown valueForKeyPath:@"transform.translation.y"] doubleValue];
@@ -246,6 +283,18 @@ static void TBHMiniCheck(void) {
 }
 
 static void TBHMiniSetCenter(UIView *self, SEL _cmd, CGPoint center) {
+    if (self.window && !isnan(TBHSlimDockBottom(TBHBarHidden(TBHBar)))) { // the slim bar is up: YouTube's place, docked above it
+        if (!CGAffineTransformIsIdentity(self.transform)) {
+            [self.layer removeAnimationForKey:@"ytglass.follow"];
+            self.transform = CGAffineTransformIdentity;
+        }
+        CGRect frame = CGRectMake(center.x - CGRectGetWidth(self.bounds) / 2.0, center.y - CGRectGetHeight(self.bounds) / 2.0,
+                                  CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds));
+        center.y += TBHSlimDockOffset(self, [self.superview convertRect:frame toView:nil]);
+        ((void (*)(id, SEL, CGPoint))OriginalMiniSetCenter)(self, _cmd, center);
+        TBHMini = self;
+        return;
+    }
     ((void (*)(id, SEL, CGPoint))OriginalMiniSetCenter)(self, _cmd, center);
     TBHMini = self;
     TBHMiniMovedAt = CACurrentMediaTime();
@@ -257,6 +306,16 @@ static void TBHMiniSetCenter(UIView *self, SEL _cmd, CGPoint center) {
 static IMP OriginalMiniSetFrame;
 
 static void TBHMiniSetFrame(UIView *self, SEL _cmd, CGRect frame) {
+    if (self.window && !isnan(TBHSlimDockBottom(TBHBarHidden(TBHBar)))) { // the slim bar is up: YouTube's place, docked above it
+        if (!CGAffineTransformIsIdentity(self.transform)) {
+            [self.layer removeAnimationForKey:@"ytglass.follow"];
+            self.transform = CGAffineTransformIdentity;
+        }
+        frame.origin.y += TBHSlimDockOffset(self, [self.superview convertRect:frame toView:nil]);
+        ((void (*)(id, SEL, CGRect))OriginalMiniSetFrame)(self, _cmd, frame);
+        TBHMini = self;
+        return;
+    }
     ((void (*)(id, SEL, CGRect))OriginalMiniSetFrame)(self, _cmd, frame);
     TBHMini = self;
     TBHMiniFramed = YES;
@@ -464,6 +523,20 @@ __attribute__((constructor)) static void TBHInit(void) {
         TBHHookMethod(mini, @"setFrame:", (IMP)TBHMiniSetFrame, &OriginalMiniSetFrame);
         TBHHookMethod(mini, @"didMoveToWindow", (IMP)TBHMiniDidMoveToWindow, &OriginalMiniDidMoveToWindow);
     }
+}
+
+// The slim bar came or went (and the system bar moved with it): into its dock, or back through the usual check.
+void TBHMiniReposition(void) {
+    UIView *mini = TBHMini;
+    if (mini.window == nil) return;
+    if (!isnan(TBHSlimDockBottom(TBHBarHidden(TBHBar)))) {
+        TBHSlimDock(mini);
+        return;
+    }
+    TBHMiniMovedAt = CACurrentMediaTime();
+    if (TBHMiniCheckPending) return;
+    TBHMiniCheckPending = YES;
+    TBHMiniCheck();
 }
 
 UIView *TBHFindBar(void) {

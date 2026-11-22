@@ -16,6 +16,9 @@ NSString *const YTGDeArrowTitlesKey = @"YTGlass_DeArrowTitles";
 NSString *const YTGDeArrowThumbnailsKey = @"YTGlass_DeArrowThumbnails";
 NSString *const YTGHideAIKey = @"YTGlass_HideAIChannels";
 NSString *const YTGHideSuspectedAIKey = @"YTGlass_HideSuspectedAIChannels";
+NSString *const YTGAutoSleepTimerKey = @"YTGlass_AutoSleepTimer";
+static NSString *const YTGAutoSleepStartKey = @"YTGlass_AutoSleepTimerStart";   // minutes after midnight
+static NSString *const YTGAutoSleepLengthKey = @"YTGlass_AutoSleepTimerLength"; // minutes; 0 = end of video
 
 static BOOL YTGSwitchValue(NSString *key, BOOL fallback) {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
@@ -45,6 +48,42 @@ static NSString *YTGSearchModeName(YTGSearchStyle mode) {
         case YTGSearchInTabBar: return @"Integrated";
         default: return @"Separate";
     }
+}
+
+// The automatic sleep timer's choices (SleepSchedule.m): a start time every half hour from 18:00 to 04:00, and a length.
+static NSArray<NSNumber *> *YTGAutoSleepStarts(void) {
+    NSMutableArray *starts = [NSMutableArray array];
+    for (NSInteger minutes = 18 * 60; minutes <= 28 * 60; minutes += 30) [starts addObject:@(minutes % (24 * 60))];
+    return starts;
+}
+
+static NSArray<NSNumber *> *YTGAutoSleepLengths(void) {
+    return @[@15, @30, @45, @60, @90, @120, @0];
+}
+
+static NSInteger YTGChoice(NSString *key, NSArray<NSNumber *> *choices, NSInteger fallback) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
+    return [value respondsToSelector:@selector(integerValue)] && [choices containsObject:@([value integerValue])] ? [value integerValue] : fallback;
+}
+
+NSInteger YTGAutoSleepStartMinutes(void) {
+    return YTGChoice(YTGAutoSleepStartKey, YTGAutoSleepStarts(), 23 * 60);
+}
+
+NSInteger YTGAutoSleepLengthMinutes(void) {
+    return YTGChoice(YTGAutoSleepLengthKey, YTGAutoSleepLengths(), 30);
+}
+
+static NSString *YTGStartName(NSInteger minutes) {
+    NSDateComponents *time = [NSDateComponents new];
+    time.hour = minutes / 60;
+    time.minute = minutes % 60;
+    NSDate *date = [NSCalendar.currentCalendar dateFromComponents:time];
+    return [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
+}
+
+static NSString *YTGLengthName(NSInteger minutes) {
+    return minutes == 0 ? @"End of video" : [NSString stringWithFormat:@"%ld minutes", (long)minutes];
 }
 
 #pragma mark - Listing the page
@@ -108,36 +147,55 @@ static id YTGNote(NSString *text) {
     return ((id (*)(id, SEL, NSString *, NSString *, NSString *, id, id))objc_msgSend)(itemClass, sel, nil, text, nil, nil, select);
 }
 
-// Search: Off / Separate button / In the tab bar, on its own page like YouTube's other choices.
-static id YTGSearchPicker(id manager, id settingsViewController) {
+// A row that opens a page of choices, like YouTube's other choices. selected gives the chosen index, choose stores one.
+static id YTGPicker(id manager, id settingsViewController, NSString *title, NSString *description, NSArray<NSString *> *names,
+                    NSUInteger (^selected)(void), void (^choose)(NSUInteger index)) {
     Class itemClass = NSClassFromString(@"YTSettingsSectionItem");
     Class pickerClass = NSClassFromString(@"YTSettingsPickerViewController");
     SEL itemSel = NSSelectorFromString(@"itemWithTitle:titleDescription:accessibilityIdentifier:detailTextBlock:selectBlock:");
     SEL rowSel = NSSelectorFromString(@"checkmarkItemWithTitle:titleDescription:selectBlock:");
     SEL pickerSel = NSSelectorFromString(@"initWithNavTitle:pickerSectionTitle:rows:selectedItemIndex:parentResponder:");
     if (![itemClass respondsToSelector:itemSel] || ![itemClass respondsToSelector:rowSel] || ![pickerClass instancesRespondToSelector:pickerSel]) return nil;
-    NSString *description = @"Adds Search to the tab bar.";
-    NSString *(^detail)(void) = ^NSString *(void) { return YTGSearchModeName(YTGSearchMode()); };
+    NSString *(^detail)(void) = ^NSString *(void) { NSUInteger i = selected(); return i < names.count ? names[i] : nil; };
     BOOL (^select)(id, NSUInteger) = ^BOOL(__unused id cell, __unused NSUInteger arg) {
         NSMutableArray *rows = [NSMutableArray array];
-        for (NSInteger mode = YTGSearchOff; mode <= YTGSearchInTabBar; mode++) {
-            BOOL (^choose)(id, NSUInteger) = ^BOOL(__unused id rowCell, __unused NSUInteger rowArg) {
-                [NSUserDefaults.standardUserDefaults setInteger:mode forKey:YTGSearchModeKey];
+        for (NSUInteger i = 0; i < names.count; i++) {
+            BOOL (^pick)(id, NSUInteger) = ^BOOL(__unused id rowCell, __unused NSUInteger rowArg) {
+                choose(i);
                 if ([settingsViewController respondsToSelector:@selector(reloadData)]) [settingsViewController reloadData];
                 return YES;
             };
-            id row = ((id (*)(id, SEL, NSString *, NSString *, id))objc_msgSend)(itemClass, rowSel, YTGSearchModeName((YTGSearchStyle)mode), nil, choose);
+            id row = ((id (*)(id, SEL, NSString *, NSString *, id))objc_msgSend)(itemClass, rowSel, names[i], nil, pick);
             if (row) [rows addObject:row];
         }
         SEL responderSel = NSSelectorFromString(@"parentResponder");
         id responder = [manager respondsToSelector:responderSel] ? ((id (*)(id, SEL))objc_msgSend)(manager, responderSel) : nil;
         id picker = ((id (*)(id, SEL, NSString *, NSString *, NSArray *, NSUInteger, id))objc_msgSend)(
-            [pickerClass alloc], pickerSel, @"Search", nil, rows, (NSUInteger)YTGSearchMode(), responder);
+            [pickerClass alloc], pickerSel, title, nil, rows, selected(), responder);
         SEL push = NSSelectorFromString(@"pushViewController:");
         if (picker && [settingsViewController respondsToSelector:push]) ((void (*)(id, SEL, id))objc_msgSend)(settingsViewController, push, picker);
         return YES;
     };
-    return ((id (*)(id, SEL, NSString *, NSString *, NSString *, id, id))objc_msgSend)(itemClass, itemSel, @"Search", description, nil, detail, select);
+    return ((id (*)(id, SEL, NSString *, NSString *, NSString *, id, id))objc_msgSend)(itemClass, itemSel, title, description, nil, detail, select);
+}
+
+// Search: Off / Separate button / In the tab bar.
+static id YTGSearchPicker(id manager, id settingsViewController) {
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSInteger mode = YTGSearchOff; mode <= YTGSearchInTabBar; mode++) [names addObject:YTGSearchModeName((YTGSearchStyle)mode)];
+    return YTGPicker(manager, settingsViewController, @"Search", @"Adds Search to the tab bar.", names,
+                     ^NSUInteger { return (NSUInteger)YTGSearchMode(); },
+                     ^(NSUInteger index) { [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)index forKey:YTGSearchModeKey]; });
+}
+
+// A start time or length for the automatic sleep timer.
+static id YTGAutoSleepPicker(id manager, id settingsViewController, NSString *title, NSString *description, NSString *key,
+                             NSArray<NSNumber *> *choices, NSInteger (^current)(void), NSString *(^name)(NSInteger)) {
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSNumber *choice in choices) [names addObject:name(choice.integerValue)];
+    return YTGPicker(manager, settingsViewController, title, description, names,
+                     ^NSUInteger { return [choices indexOfObject:@(current())]; },
+                     ^(NSUInteger index) { [NSUserDefaults.standardUserDefaults setInteger:choices[index].integerValue forKey:key]; });
 }
 
 static IMP OriginalUpdateSection;
@@ -172,6 +230,14 @@ static void YTGUpdateSection(id self, SEL _cmd, NSUInteger category, id entry) {
                   @"Remove channels on the AiSList blocklist.", YTGHideAIKey, YES) ?: NSNull.null,
         YTGSwitch(@"Hide suspected AI channels",
                   @"Remove channels on the AiSList warnlist.", YTGHideSuspectedAIKey, YES) ?: NSNull.null,
+        YTGSwitch(@"Automatic sleep timer",
+                  @"Starts YTPlus's sleep timer by itself from a set time each night.", YTGAutoSleepTimerKey, YES) ?: NSNull.null,
+        YTGAutoSleepPicker(self, delegate, @"Sleep timer start", @"From this time until 6 am, a timer starts whenever a video plays without one. Turning it off keeps it off for the night.",
+                           YTGAutoSleepStartKey, YTGAutoSleepStarts(), ^NSInteger { return YTGAutoSleepStartMinutes(); },
+                           ^NSString *(NSInteger minutes) { return YTGStartName(minutes); }) ?: NSNull.null,
+        YTGAutoSleepPicker(self, delegate, @"Sleep timer length", @"How long the timer runs.",
+                           YTGAutoSleepLengthKey, YTGAutoSleepLengths(), ^NSInteger { return YTGAutoSleepLengthMinutes(); },
+                           ^NSString *(NSInteger minutes) { return YTGLengthName(minutes); }) ?: NSNull.null,
         YTGNote(@"Restart YouTube to apply changes.") ?: NSNull.null,
         YTGNote(@"YTGlass " YTG_VERSION) ?: NSNull.null,
     ] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self != %@", NSNull.null]];
