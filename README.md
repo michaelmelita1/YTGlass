@@ -82,6 +82,7 @@ Pure Objective-C runtime swizzling, no CydiaSubstrate/ElleKit dependency. See `L
 
 ## Changelog
 
+- **0.2.9**: tapping the chosen tab takes the page to the top, then back to the tab's first page (a channel or search results); a workaround for YTPlus crashes in YouTube's feed loading; Hide AI channels no longer stops Subscriptions from loading more, and History keeps their videos out; rate-limited DeArrow lookups are tried again.
 - **0.2.8**: the mini player docks above the Liquid Glass Tab Bar (or the bottom of the screen when the bar is hidden, or YTPlus's countdown) by the position YouTube gives it, so it stays put when YouTube lays it out again; scroll tracking follows only YouTube's feed lists instead of every scroll view.
 - **0.2.7**: Automatic sleep timer: from a time you choose until 6 am, YTPlus's sleep timer starts by itself whenever a video plays without one (turning it off keeps it off for the night), with a choice of length; while YTPlus's countdown is on screen, the Liquid Glass Tab Bar and the mini player move up above it; the History fix no longer swaps YouTube's lists (it puts the videos back after YTPlus's filter).
 - **0.2.6**: with the Liquid Glass Tab Bar, tapping the tab you're on scrolls its page back to the top.
