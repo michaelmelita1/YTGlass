@@ -290,7 +290,8 @@ static void DAFetchBranding(NSString *videoID, id node) {
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     __weak id weakNode = node;
     [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        if (error != nil) { // asked again next time the video shows up
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        if (error != nil || (status != 200 && status != 404)) { // asked again next time the video shows up (rate limits, server errors)
             os_unfair_lock_lock(&DALock);
             [DAInFlight removeObject:videoID];
             if (DAActiveRequests > 0) DAActiveRequests--;
@@ -298,7 +299,6 @@ static void DAFetchBranding(NSString *videoID, id node) {
             DAPumpQueue();
             return;
         }
-        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         id json = (status == 200 && data.length) ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSDictionary *payload = [json isKindOfClass:NSDictionary.class] ? json : nil;
         NSString *title = nil;

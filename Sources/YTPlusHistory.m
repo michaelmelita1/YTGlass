@@ -33,7 +33,8 @@ static void YTHPutBack(void) {
         if (contents == nil || contents.count >= before.count) continue;
         NSMutableArray *restored = [NSMutableArray arrayWithCapacity:before.count];
         for (id entry in before) {
-            if ([contents indexOfObjectIdenticalTo:entry] != NSNotFound || YTHIsVideo(entry)) [restored addObject:entry];
+            // Videos Hide AI channels took out (AiSList.m, also inside this call) stay out.
+            if ([contents indexOfObjectIdenticalTo:entry] != NSNotFound || (YTHIsVideo(entry) && !YTGAiSListBlocks(entry))) [restored addObject:entry];
         }
         if (restored.count != contents.count) [contents setArray:restored];
     }
@@ -41,6 +42,7 @@ static void YTHPutBack(void) {
 }
 
 static IMP OriginalAddSections, OriginalSectionControllers;
+static NSInteger YTHDepth; // addSectionsFromArray: calls under way (it can be entered again from inside)
 
 static void YTHAddSections(UIViewController *self, SEL _cmd, NSArray *sections) {
     NSString *page = [self respondsToSelector:NSSelectorFromString(@"browseID")] ? [self valueForKey:@"browseID"] : nil;
@@ -50,8 +52,9 @@ static void YTHAddSections(UIViewController *self, SEL _cmd, NSArray *sections) 
             if (contents.count) [YTHCopies setObject:[contents copy] forKey:section];
         }
     }
+    YTHDepth++;
     ((void (*)(id, SEL, NSArray *))OriginalAddSections)(self, _cmd, sections);
-    [YTHCopies removeAllObjects];
+    if (--YTHDepth == 0) [YTHCopies removeAllObjects];
 }
 
 static id YTHSectionControllers(id self, SEL _cmd, NSArray *sections, id reloading) {

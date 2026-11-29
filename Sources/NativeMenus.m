@@ -144,6 +144,7 @@ static BOOL NMPresent(id sheetController, UIView *source, CGPoint location) {
     NMMenu *menu = [NMMenu new];
     menu.sheetController = sheetController;
     menu.actions = actions;
+    if (menu.menu.children.count == 0) return NO; // no item could be read: YouTube's own menu (iOS never shows an empty one)
     NMWindow *window = [[NMWindow alloc] initWithWindowScene:scene];
     window.windowLevel = source.window.windowLevel + 1.0;
     window.backgroundColor = UIColor.clearColor;

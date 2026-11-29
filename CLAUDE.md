@@ -109,6 +109,9 @@ switch at launch, so changes apply after a restart (the page's bottom row says s
   (FEwhat_to_watch, FEsubscriptions, FEhistory, VLWL for Watch later). HideTopBar and HomeSpacing use it.
 - Scroll tracking (TabBarAutoHide.m) hooks `-[YTAsyncCollectionView setContentOffset:]` only: Home, Subscriptions and
   History all scroll through that class (checked 2026-11-22).
+- YTPlus replaces `-[YTIElementRenderer elementData]` and its processing isn't thread-safe; YouTube calls it from
+  several background threads at once (ASDataController) — phone crashes 17–26 Nov. `YTPlusElementLock.m` serializes it
+  with a recursive lock (main thread waits at most 20 ms); AiSList reads sections through `YTGSectionDataReader`, which it points at a locked reader.
 - YTPlus places its UITabBar without `-setFrame:`; the separate search button narrows it on YTPivotBarView layout.
 - YTPlus's sleep timer countdown is YouTube's own `YTSlimStatusBarView` (54pt, in YTAppView; YouTube keeps one for the
   app and one for the player). YouTube lifts its own (invisible) bar and the mini player 20pt for it; SystemTabBar.m lifts

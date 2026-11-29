@@ -14,7 +14,7 @@
 // - Every tab YTPlus shows is shown: iOS's limit (four beside the search circle, five without, then its own "More"
 //   tab) is raised with -[UITabBarController _setMaximumNumberOfItems:], and the tabs narrow to fit. Should that ever
 //   be refused, the tabs past iOS's limit are left out rather than put under "More".
-// - Tapping the chosen tab again takes its page back to the top.
+// - Tapping the chosen tab again takes the page back to the top, and once there, back to the tab's first page.
 // - Holding the first tab opens YouTube's settings, through YouTube's own command,
 //   +[YTICommand applicationSettingsNavigationEndpoint].
 // - The mini player fix (TabBarAutoHide.m) comes with it, under the same switch (Liquid Glass Tab Bar).
@@ -213,12 +213,35 @@ static NSArray<UIView *> *STTabButtons(UITabBar *tabBar) {
     return buttons;
 }
 
-// A second tap on the chosen tab: the page under it goes back to the top, as a tap on the status bar does (YouTube's
-// own bar doesn't, and neither do YTPlus's tabs). The page is the largest list on screen that scrolls up and down,
-// outside the player.
-static void STScrollToTop(UIView *bar) {
+// A second tap on the chosen tab, as on iOS's own tab bars: back to the tab's first page when another page is open on
+// top of it (a channel, search results), else that page back to the top.
+static UIView *STAppView(UIView *bar);
+
+// Back: YouTube's page stack (the YTScrollableNavigationController under YTAppView's controller) to its first page.
+static BOOL STPopToRoot(UIView *bar) {
+    UIView *appView = STAppView(bar);
+    UIResponder *owner = appView.nextResponder;
+    if (![owner isKindOfClass:UIViewController.class]) return NO;
+    for (UIViewController *child in ((UIViewController *)owner).childViewControllers) {
+        if (![child isKindOfClass:UINavigationController.class] || child.viewIfLoaded.window == nil) continue;
+        UINavigationController *navigation = (UINavigationController *)child;
+        if (navigation.viewControllers.count < 2) return NO;
+        [navigation popToRootViewControllerAnimated:YES];
+        return YES;
+    }
+    return NO;
+}
+
+// To the top, as a tap on the status bar does (YouTube's own bar doesn't, and neither do YTPlus's tabs). The page is
+// the largest list on screen that scrolls up and down, outside the player.
+// Where the last scroll to the top ended (Home's top sits a little below the list's own, HomeSpacing.m).
+static __weak UIScrollView *STToppedView;
+static CGFloat STToppedOffset;
+
+// Takes the page's list back to the top; NO when it's there already.
+static BOOL STScrollToTop(UIView *bar) {
     UIWindow *window = bar.window;
-    if (window == nil) return;
+    if (window == nil) return NO;
     UIScrollView *best = nil;
     CGFloat bestArea = 0.0;
     NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:window];
@@ -233,10 +256,19 @@ static void STScrollToTop(UIView *bar) {
         CGFloat area = CGRectIsNull(onScreen) ? 0.0 : CGRectGetWidth(onScreen) * CGRectGetHeight(onScreen);
         if (area > bestArea) { best = scrollView; bestArea = area; }
     }
-    if (best == nil) return;
+    if (best == nil) return NO;
+    CGFloat offset = best.contentOffset.y;
+    if (offset <= -best.adjustedContentInset.top + 1.0 || (best == STToppedView && fabs(offset - STToppedOffset) < 1.0)) return NO;
     SEL toTop = NSSelectorFromString(@"_scrollToTopIfPossible:");
     if ([best respondsToSelector:toTop]) ((void (*)(id, SEL, BOOL))objc_msgSend)(best, toTop, YES);
     else [best setContentOffset:CGPointMake(best.contentOffset.x, -best.adjustedContentInset.top) animated:YES];
+    STToppedView = best;
+    STToppedOffset = -best.adjustedContentInset.top;
+    __weak UIScrollView *weakBest = best;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (weakBest != nil && weakBest == STToppedView) STToppedOffset = weakBest.contentOffset.y;
+    });
+    return YES;
 }
 
 @implementation STState
@@ -265,7 +297,7 @@ static void STScrollToTop(UIView *bar) {
         return NO;
     }
     if (STValue(controller, @"selectedTab") == tab) {
-        STScrollToTop(self.bar);
+        if (!STScrollToTop(self.bar)) STPopToRoot(self.bar);
         return NO;
     }
     NSUInteger index = [STValue(controller, @"tabs") indexOfObject:tab];
@@ -359,15 +391,17 @@ static void STBuildTabs(STState *state, UIView *bar, NSArray<UIView *> *allItems
     }
     if ([signature isEqualToString:state.signature]) return;
     if (!STRaiseLimit(state.controller, count + (mode == YTGSearchOff ? 0 : 1))) count = MIN(count, (NSUInteger)(mode == YTGSearchOff ? 5 : 4));
+    // Built aside first: if a tab can't be made, the bar and what it maps to stay as they were.
     NSMutableArray *tabs = [NSMutableArray array];
-    state.items = [NSPointerArray weakObjectsPointerArray];
-    state.ytplusBar = ytplus;
+    NSPointerArray *tabItems = [NSPointerArray weakObjectsPointerArray];
     for (NSUInteger i = 0; i < count; i++) {
         id tab = STMakeTab(names[i], images[i], selectedImages[i], [STTabPrefix stringByAppendingFormat:@"%lu", (unsigned long)i]);
         if (tab == nil) return;
         [tabs addObject:tab];
-        if (!ytplus) [state.items addPointer:(__bridge void *)items[i]];
+        if (!ytplus) [tabItems addPointer:(__bridge void *)items[i]];
     }
+    state.items = tabItems;
+    state.ytplusBar = ytplus;
     NSString *prominent = nil;
     if (mode == YTGSearchSeparate) {
         id search = STMakeSearchTab();

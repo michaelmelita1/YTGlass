@@ -58,7 +58,8 @@ Hiding the tab bar on scroll and Home's spacing are always on.
   bar takes touches), with YTPlus's tab items and iOS 27's `prominentTabIdentifier` for the search circle. Choosing a
   tab chooses it on YTPlus's bar; it hides with `YTPivotBarView`. Holding Home sends YouTube's
   `+[YTICommand applicationSettingsNavigationEndpoint]`. Tapping the chosen tab again scrolls the largest list on screen
-  to the top with UIScrollView's `_scrollToTopIfPossible:` (what a status bar tap uses).
+  to the top with UIScrollView's `_scrollToTopIfPossible:` (what a status bar tap uses); once it's at the top, a pushed
+  page (a channel, search results) goes back to the tab's first page.
   While YouTube's `YTSlimStatusBarView` (YTPlus's sleep timer countdown) is up, the bar is lifted with
   `additionalSafeAreaInsets` so its glass sits above it, and TabBarAutoHide.m docks the mini player above both.
 - `Sources/NativeMenus.m`: when YouTube's `YTDefaultSheetController` presents a video's menu during a long press or
@@ -72,6 +73,7 @@ Hiding the tab bar on scroll and Home's spacing are always on.
 - `Sources/AiSList.m`: ported from YTKACE v1.1.3; downloads the AiSList lists every 4 hours and leaves out feed
   sections (`YTInnerTubeCollectionViewController`) whose data names a listed channel handle or ID.
 - `Sources/SleepSchedule.m`: Automatic sleep timer; every 30 seconds (and when YouTube comes to the front), from the chosen time of day, starts YTPlus's own sleep timer (`+[YTPSleepTimer sharedTimer]`, `-startForSeconds:` / `-startForEndOfVideo`) for the chosen length whenever none runs and the Now Playing rate is above 0, until 6 am; a `-cancel` while it runs (YTPlus's Turn off, not the ones inside its own starts) keeps it off for the night.
+- `Sources/YTPlusElementLock.m`: a YTPlus workaround; one thread at a time through YTPlus's replacement of `-[YTIElementRenderer elementData]`, which YouTube calls from several background threads at once and which crashed there (the main thread waits at most 20 ms).
 - `Sources/YTPlusHistory.m`: a YTPlus workaround; on History (`FEhistory`) it copies each section's list before YTPlus's `-[YTInnerTubeCollectionViewController addSectionsFromArray:]` hook runs, and puts back the videos Hide Shorts took out when YouTube then asks for the sections' controllers (YouTube opens History's videos through a co-watch command, which YTPlus takes for a Short).
 - `Sources/Settings.m`: the settings page (YouTube's own settings framework: a `'ytgl'` category added to `+[YTAppSettingsPresentationData settingsCategoryOrder]` and to YouGroupSettings' `+[YTSettingsGroupData tweaks]`, filled in `-[YTSettingsSectionItemManager updateSectionForCategory:withEntry:]`). Switches are stored in `NSUserDefaults` (`YTGlass_*` keys) and read by each feature at launch.
 - `Sources/Common.h`: the shared runtime hook helper and the functions the files share.

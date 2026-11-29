@@ -144,10 +144,16 @@ static id ASChild(id object, SEL selector) {
 static const void *ASBytesKey = &ASBytesKey; // renderer -> its serialized bytes (empty NSData for none)
 static const void *ASResultKey = &ASResultKey; // section -> @YES/@NO: from a listed channel
 
+static id ASPlainData(id object) {
+    return ASChild(object, @selector(data));
+}
+
+id (*YTGSectionDataReader)(id object) = ASPlainData;
+
 static NSData *ASBytes(id object) {
     NSData *cached = objc_getAssociatedObject(object, ASBytesKey);
     if (cached) return cached.length ? cached : nil;
-    id data = ASChild(object, @selector(data));
+    id data = [object respondsToSelector:@selector(data)] ? YTGSectionDataReader(object) : nil;
     if (![data isKindOfClass:NSData.class]) data = nil;
     objc_setAssociatedObject(object, ASBytesKey, data ?: [NSData data], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return data;
@@ -178,25 +184,37 @@ static NSData *ASDescendantBytes(id section) {
     return combined;
 }
 
-// Whether the whole section is from a listed channel. If not, entries of a shelf that are get removed from it (unless
-// that would empty it, which makes the whole section a match).
+// YouTube's "load more" entry (a continuation item): never left out, or the feed stops loading after it.
+static BOOL ASIsContinuation(id entry) {
+    static SEL has;
+    if (has == NULL) has = NSSelectorFromString(@"hasContinuationItemRenderer");
+    return [entry respondsToSelector:has] && ((BOOL (*)(id, SEL))objc_msgSend)(entry, has);
+}
+
+// Whether the whole section is from a listed channel. A section with a list of entries is looked at entry by entry:
+// the listed ones are taken out, and only a section left with none (and no "load more" entry) counts as listed.
+// Sections without such a list (shelves and the like) are matched as a whole.
 static BOOL ASSectionIsListed(id section) {
     NSNumber *known = objc_getAssociatedObject(section, ASResultKey);
     if (known) return known.boolValue;
-    NSData *bytes = ASBytes(section) ?: ASDescendantBytes(section);
-    BOOL hit = ASMatches(bytes);
-    if (!hit) {
-        id contents = ASChild(section, NSSelectorFromString(@"contentsArray"));
-        if ([contents isKindOfClass:NSMutableArray.class] && [contents count] > 1) {
-            NSIndexSet *drop = [(NSArray *)contents indexesOfObjectsPassingTest:^BOOL(id entry, __unused NSUInteger index, __unused BOOL *stop) {
-                return ASMatches(ASBytes(entry));
-            }];
-            if (drop.count == [contents count]) hit = YES;
-            else if (drop.count) [(NSMutableArray *)contents removeObjectsAtIndexes:drop];
-        }
+    BOOL hit = NO;
+    id contents = ASChild(section, NSSelectorFromString(@"contentsArray"));
+    if ([contents isKindOfClass:NSMutableArray.class] && [contents count] > 0) {
+        NSIndexSet *drop = [(NSArray *)contents indexesOfObjectsPassingTest:^BOOL(id entry, __unused NSUInteger index, __unused BOOL *stop) {
+            return !ASIsContinuation(entry) && ASMatches(ASBytes(entry));
+        }];
+        if (drop.count == [contents count]) hit = YES;
+        else if (drop.count) [(NSMutableArray *)contents removeObjectsAtIndexes:drop];
+    } else {
+        hit = ASMatches(ASBytes(section) ?: ASDescendantBytes(section));
     }
     objc_setAssociatedObject(section, ASResultKey, @(hit), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return hit;
+}
+
+BOOL YTGAiSListBlocks(id entry) {
+    if (entry == nil || (!ASBlocklist && !ASWarnlist)) return NO;
+    return ASMatches(ASBytes(entry));
 }
 
 static NSArray *ASFiltered(NSArray *sections) {

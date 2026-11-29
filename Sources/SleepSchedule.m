@@ -62,7 +62,10 @@ static NSInteger SSInside; // inside one of YTPlus's own calls that cancel
 static IMP OriginalCancel, OriginalForSeconds, OriginalForVideo, OriginalForChapter, OriginalPlayerClosed;
 
 static void SSCancel(id self, SEL _cmd) {
-    if (SSInside == 0 && SSAsk(self, @"isRunning") && SSTonight([NSDate date]))
+    // With time still left: a timer that ends (to the end of a video, or its last second) isn't one turned off.
+    SEL remainingSel = NSSelectorFromString(@"remainingSeconds");
+    double remaining = [self respondsToSelector:remainingSel] ? ((double (*)(id, SEL))objc_msgSend)(self, remainingSel) : 0.0;
+    if (SSInside == 0 && remaining > 2.0 && SSAsk(self, @"isRunning") && SSTonight([NSDate date]))
         [NSUserDefaults.standardUserDefaults setObject:[NSDate date] forKey:SSOffKey];
     ((void (*)(id, SEL))OriginalCancel)(self, _cmd);
 }

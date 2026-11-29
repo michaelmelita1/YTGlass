@@ -66,6 +66,11 @@ BOOL YTGSystemTabBarOn(void);
 // of the system tab bar's glass, in window points (NAN when not on screen). The bar is lifted above it.
 CGFloat YTGSlimBarTop(void);
 CGFloat YTGTabBarGlassTop(void);
+// AiSList.m: how a feed section's protobuf is serialized (its -data); a workaround may point it elsewhere
+// (YTPlusElementLock.m does, to read under its lock). Called on the main thread.
+extern id (*YTGSectionDataReader)(id object);
+// AiSList.m: whether an entry is from a listed channel (NO when Hide AI channels is off or its lists aren't loaded).
+BOOL YTGAiSListBlocks(id entry);
 // TabBarAutoHide.m: places the docked mini player again (after the system tab bar moved).
 void TBHMiniReposition(void);
 
