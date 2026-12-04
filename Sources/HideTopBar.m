@@ -150,7 +150,18 @@ static void THBSetDoubleIvar(id object, const char *name, double value) {
     if (ivar) *(double *)((uint8_t *)(__bridge void *)object + ivar_getOffset(ivar)) = value;
 }
 
+static BOOL THBDoubleIvar(id object, const char *name, double *value) {
+    Ivar ivar = object ? class_getInstanceVariable(object_getClass(object), name) : NULL;
+    if (ivar) *value = *(double *)((uint8_t *)(__bridge void *)object + ivar_getOffset(ivar));
+    return ivar != NULL;
+}
+
 static void THBResetParams(UIView *self, SEL _cmd) {
+    // Already hidden by us (no status bar room, collapsed): YouTube's reset would only bring the bar back for us to
+    // collapse again. It runs from the bar's own layout, so that restarted the layout without end in some passes
+    // (the snapshot iOS takes when the app leaves the screen: a hang that got the app killed).
+    double statusBarHeight = -1.0;
+    if (THBFlagged(self) && THBDoubleIvar(self, "_statusBarHeight", &statusBarHeight) && statusBarHeight == 0.0) return;
     ((void (*)(id, SEL))OriginalResetParams)(self, _cmd);
     // Collapsed, the bar normally keeps the status bar's height, and YouTube starts the feed below it.
     // With no minimum it collapses to nothing and the feed starts at the top of the screen.
@@ -388,6 +399,35 @@ static void THBHookEffectiveBase(void) {
     if (strcmp(type, "d") == 0) TBHHookMethod(cls, @"effectiveBaseTopContentInset", (IMP)THBEffectiveBase, &OriginalEffectiveBase);
 }
 
+// Home since 21.47: YouTube's page also sets the list's top inset itself, on every layout
+// (-[YTHeaderContentComboViewController updateCollectionViewInsetsIfNeeded]), to its bar's height under the clock.
+// With the bar hidden that differs from ours; each of us put our own back and caused the next layout, without end
+// (a hang that got the app killed, often on coming back from the background). While it does that, it gets our value.
+static IMP OriginalUpdateInsets, OriginalListSetInset;
+static int THBUpdatingInsets;
+
+static void THBUpdateInsets(id self, SEL _cmd) {
+    THBUpdatingInsets++;
+    ((void (*)(id, SEL))OriginalUpdateInsets)(self, _cmd);
+    THBUpdatingInsets--;
+}
+
+static void THBListSetInset(UIScrollView *self, SEL _cmd, UIEdgeInsets inset) {
+    if (THBUpdatingInsets) {
+        NSNumber *target = objc_getAssociatedObject(self, THBListTargetKey);
+        if (target && THBHiddenHeader(THBCombo(self))) inset.top = target.doubleValue;
+    }
+    ((void (*)(id, SEL, UIEdgeInsets))OriginalListSetInset)(self, _cmd, inset);
+}
+
+static void THBHookUpdateInsets(void) {
+    Class controller = NSClassFromString(@"YTHeaderContentComboViewController");
+    Class list = NSClassFromString(@"YTAsyncCollectionView");
+    if (controller == Nil || list == Nil || ![controller instancesRespondToSelector:NSSelectorFromString(@"updateCollectionViewInsetsIfNeeded")]) return;
+    if (!TBHHookMethod(list, @"setContentInset:", (IMP)THBListSetInset, &OriginalListSetInset)) return;
+    TBHHookMethod(controller, @"updateCollectionViewInsetsIfNeeded", (IMP)THBUpdateInsets, &OriginalUpdateInsets);
+}
+
 static UIScrollView *THBMainList(UIView *root, UIWindow *window) {
     NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
     for (NSUInteger i = 0; i < queue.count && i < 400; i++) {
@@ -472,17 +512,19 @@ static void THBArrangePage(UIView *combo) {
     THBSoftTopEdge(combo, list);
     NSString *title = THBTitleText(combo);
     CGFloat status = window.safeAreaInsets.top;
-    CGFloat area = title ? THBTitleArea : 0.0;
-    if (title && [objc_getAssociatedObject(combo, THBTitleTabKey) isEqualToString:@"FEwhat_to_watch"]) area -= THBHomeLeading(list); // line its first video up with the other tabs
-
-    // Inset: first item at status + title area.
-    CGFloat listTop = [list convertPoint:CGPointMake(0.0, list.contentOffset.y) toView:nil].y;
     static Class pageHeaderClass;
     if (pageHeaderClass == Nil) pageHeaderClass = NSClassFromString(@"YTVariableHeightHeaderView");
-    BOOL underPageHeader = NO;
+    BOOL underPageHeader = NO; // Subscriptions, History, and Home since 21.47
     for (UIView *v = list.superview; v != nil && v != combo; v = v.superview) {
         if (pageHeaderClass && [v isKindOfClass:pageHeaderClass]) { underPageHeader = YES; break; }
     }
+    CGFloat area = title ? THBTitleArea : 0.0;
+    // Home without a page header (21.43): line its first video up with the other tabs. Under one, its spacing moves
+    // with the inset, and measuring it made the two disagree without end (a layout loop).
+    if (title && !underPageHeader && [objc_getAssociatedObject(combo, THBTitleTabKey) isEqualToString:@"FEwhat_to_watch"]) area -= THBHomeLeading(list);
+
+    // Inset: first item at status + title area.
+    CGFloat listTop = [list convertPoint:CGPointMake(0.0, list.contentOffset.y) toView:nil].y;
     CGFloat restTop; // the list's top inset as it's laid out (content y 0 sits this far below the list's top)
     if (underPageHeader) {
         // Subscriptions/History: the inset is ours (no automatic safe-area inset; YouTube's own value is made to
@@ -610,6 +652,7 @@ __attribute__((constructor)) static void THBInit(void) {
         TBHHookMethod(combo, @"resetScrollViewInsetOffset", (IMP)THBResetOffset, &OriginalResetOffset);
         TBHHookMethod(UIScrollView.class, @"setContentInsetAdjustmentBehavior:", (IMP)THBSetAdjustment, &OriginalSetAdjustment);
         THBHookEffectiveBase();
+        THBHookUpdateInsets();
         Class pageHeader = NSClassFromString(@"YTVariableHeightHeaderView");
         if (pageHeader) {
             TBHHookMethod(pageHeader, @"setHeaderHeight:subheaderHeight:topOffset:animated:", (IMP)THBSetHeaderSizes, &OriginalSetHeaderSizes);

@@ -1,12 +1,12 @@
 # YTGlass: notes for Claude
 
-Liquid Glass tweaks for YouTube 21.43.5 builds with YTPlus 6.0 (YTLite) and its Liquid Glass tab bar.
+Liquid Glass tweaks for YouTube 21.47.6 builds with YTPlus 6.0.1 (YTLite; 21.43.5 / 6.0 still work) and its Liquid Glass tab bar.
 Maintainer: Michael Melita. See README.md for features and file layout.
 
 ## Working with Michael
 
 - Keep replies short; don't explain how a fix works unless asked. Don't say "I haven't tested it on a phone".
-- Deliver debug builds as an IPA in `~/Downloads/YTPlus_6.0_YTGlass_<version>.ipa` (see Build), deleting the previous debug IPA. Build a deb only when asked.
+- Deliver debug builds as an IPA in `~/Downloads/YTPlus_6.0.1_YTGlass_<version>.ipa` (see Build), deleting the previous debug IPA. Build a deb only when asked.
 - When he says something doesn't work, strip the failed attempt completely before trying again. Keep the
   code clean: no dead code, no leftovers from failed attempts.
 - When stuck on a bug, build a temporary on-screen diagnostic (a yellow label with live values and a log
@@ -23,7 +23,7 @@ Maintainer: Michael Melita. See README.md for features and file layout.
   No changelog entry, tag or release for debug builds.
 - Only when Michael says to release: set the plain version, add one line to the README changelog,
   commit, tag `vX.Y.Z`, push, and create a GitHub release with `YTGlass.dylib` and the `.deb` attached
-  (never the IPA: when he asks for one, build it straight to `~/Downloads/YTPlus_6.0_YTGlass_X.Y.Z.ipa` and never keep a copy in the repo;
+  (never the IPA: when he asks for one, build it straight to `~/Downloads/YTPlus_6.0.1_YTGlass_X.Y.Z.ipa` and never keep a copy in the repo;
   reuse the dylib already built for that version, `dist/YTGlass.dylib` or the release asset, instead of rebuilding).
 
 ## Build
@@ -39,7 +39,7 @@ make clean && make package FINALPACKAGE=1 \
   ADDITIONAL_CFLAGS="-Wunused-const-variable -Wunused-parameter -Wunreachable-code-aggressive -Wunused-function"
 ```
 
-The build must be warning-free. Delete old `.deb`s in `packages/` before each build (released ones are on GitHub). IPA: `bash Scripts/inject-ipa.sh stock/YTPlus_6.0_21.43.5.ipa dist/YTGlass.dylib ~/Downloads/YTPlus_6.0_YTGlass_X.Y.Z.ipa`
+The build must be warning-free. Delete old `.deb`s in `packages/` before each build (released ones are on GitHub). IPA: `bash Scripts/inject-ipa.sh stock/YouTube_v21.47.6_YTPlus_v6.0.1_tweaks.ipa dist/YTGlass.dylib ~/Downloads/YTPlus_6.0.1_YTGlass_X.Y.Z.ipa`. The `_tweaks` stock IPA is the 6.0.1 IPA plus YouQuality, YouTubeDislikesReturn, DontEatMyContent, YTABConfig, YTVideoOverlay and YouGroupSettings taken from the 6.0 IPA: each dylib in `Frameworks/` with a load command, and its `.bundle` at the app root (RYD crashes on settings without `RYD.bundle`). `Extensions/AppMigrationExtension.appex` is removed: its bundle ID isn't renamed on install, so installing failed with "Mismatched bundle IDs".
 (the stock IPA is kept in `stock/`, which is gitignored; if it is missing, ask Michael to upload it).
 
 ## Settings
@@ -49,7 +49,7 @@ Category `'ytgl'`. NSUserDefaults keys: `YTGlass_SearchMode` (0 Off, 1 Separate,
 `YTGlass_HideTopBar`, `YTGlass_PlayerGlass`, `YTGlass_NativeMenus` (Native Glass Menu). Hide-tab-bar-on-scroll is always on. Each feature reads its
 switch at launch, so changes apply after a restart (the page's bottom row says so).
 
-## YouTube internals learned (21.39.4; all hooked names still present in 21.43.5)
+## YouTube internals learned (21.39.4; all hooked names still present in 21.43.5 and 21.47.6)
 
 - Top bar: `YTHeaderView` inside `YTHeaderContentComboView` (`childView`, `_blurContainerView`,
   `headerView`). Collapse via `scrollHeaderViewWithOffset:`. A tab's pages can share one header
@@ -97,6 +97,11 @@ switch at launch, so changes apply after a restart (the page's bottom row says s
 
 ## YouTube 21.43.5 / YTPlus 6.0 differences
 
+- 21.47.6 / YTPlus 6.0.1 (checked 2026-12-04): Home's feed now sits under a `YTVariableHeightHeaderView` like Subscriptions
+  and History, so HideTopBar treats it the same way; measuring Home's space above its first video there made a layout
+  loop (it's only measured for the old Home). The 6.0.1 IPA bundles YTLite alone (no YouGroupSettings, YouQuality,
+  YTVideoOverlay, DontEatMyContent, Return YouTube Dislike, YTABConfig), so the YTGlass row sits just above General.
+
 - Menus: a ⋯ tap or a long press makes `YTMenuController` fill a `YTDefaultSheetController` with `YTActionSheetAction`s and
   present it with `-presentFromViewController:animated:completion:` (`sourceView` = the video). In 21.43.5 the actions'
   `title`/`iconImage` are empty: the text and icon are on each action's `button` (`YTMenuItemMDCButton`); `handler` runs it.
@@ -113,6 +118,10 @@ switch at launch, so changes apply after a restart (the page's bottom row says s
   several background threads at once (ASDataController) — phone crashes 17–26 Nov. `YTPlusElementLock.m` serializes it
   with a recursive lock (main thread waits at most 20 ms); AiSList reads sections through `YTGSectionDataReader`, which it points at a locked reader.
 - YTPlus places its UITabBar without `-setFrame:`; the separate search button narrows it on YTPivotBarView layout.
+- SleepTimerPill.m (with the Liquid Glass player on): YTPlus's purple countdown bar isn't shown (`-[YTPSleepTimer
+  showSlimBarWithTitle:image:color:style:]` / `-updateSlimBarTitle:style:` do nothing); the full screen player shows the
+  countdown in a glass pill right of YouTube's like/dislike pill (the leftmost `YTFrostedGlassView` in
+  `YTFullscreenActionsView`, added to that pill's grandparent node view so it fades with it). Tap → `-showOptions:`.
 - YTPlus's sleep timer countdown is YouTube's own `YTSlimStatusBarView` (54pt, in YTAppView; YouTube keeps one for the
   app and one for the player). YouTube lifts its own (invisible) bar and the mini player 20pt for it; SystemTabBar.m lifts
   the system bar with `additionalSafeAreaInsets` so the glass (`_UITabBarItemPlatterView`) ends 8pt above it. YouTube lays

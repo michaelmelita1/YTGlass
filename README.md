@@ -1,6 +1,6 @@
 # YTGlass
 
-Liquid Glass tweaks for YouTube builds with **YTPlus 6.0** and its Liquid Glass tab bar. Everything is on by default; each feature can be switched off on the YTGlass page in YouTube's settings.
+Liquid Glass tweaks for YouTube builds with **YTPlus 6.0.1** (YouTube 21.47.6; 6.0 with 21.43.5 also works) and its Liquid Glass tab bar. Everything is on by default; each feature can be switched off on the YTGlass page in YouTube's settings.
 
 ## What it does
 
@@ -16,6 +16,8 @@ Liquid Glass tweaks for YouTube builds with **YTPlus 6.0** and its Liquid Glass 
 - **Liquid Glass player controls**: YouTube's own Liquid Glass (clear style) behind play/pause and previous/next, and a 40pt glass circle behind each top-row player button (captions, settings, cast, and buttons other tweaks add there).
   YTPlus's second row of player buttons moves up beside settings, the group sharing one glass capsule; at the
   bottom, YouQuality's label and the full screen button share one pill.
+  YTPlus's sleep timer countdown is a glass pill beside the like / dislike pill in full screen, instead of the purple bar
+  along the bottom of the screen; tap it for the timer's options.
 - **No slide-up animation** when switching tabs: the new tab's page appears straight away.
 - **Even spacing on Home**: Home's blank spacer rows (YouTube's own, and the ones YTPlus's ad blocking leaves
   behind) are collapsed, so its videos are spaced like Subscriptions'.
@@ -82,6 +84,7 @@ Pure Objective-C runtime swizzling, no CydiaSubstrate/ElleKit dependency. See `L
 
 ## Changelog
 
+- **0.3.0**: for YTPlus 6.0.1 and YouTube 21.47.6; fixes YouTube freezing and getting closed (often when leaving the app or coming back to it) when Hide Navigation bar and YouTube 21.47's Home kept laying each other out; YTPlus's sleep timer countdown is a glass pill beside the like / dislike pill in full screen instead of the purple bar; the YTGlass settings page sits just above General.
 - **0.2.9**: tapping the chosen tab takes the page to the top, then back to the tab's first page (a channel or search results); a workaround for YTPlus crashes in YouTube's feed loading; Hide AI channels no longer stops Subscriptions from loading more, and History keeps their videos out; rate-limited DeArrow lookups are tried again.
 - **0.2.8**: the mini player docks above the Liquid Glass Tab Bar (or the bottom of the screen when the bar is hidden, or YTPlus's countdown) by the position YouTube gives it, so it stays put when YouTube lays it out again; scroll tracking follows only YouTube's feed lists instead of every scroll view.
 - **0.2.7**: Automatic sleep timer: from a time you choose until 6 am, YTPlus's sleep timer starts by itself whenever a video plays without one (turning it off keeps it off for the night), with a choice of length; while YTPlus's countdown is on screen, the Liquid Glass Tab Bar and the mini player move up above it; the History fix no longer swaps YouTube's lists (it puts the videos back after YTPlus's filter).

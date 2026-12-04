@@ -1,5 +1,5 @@
 // YTGlass settings: a "YTGlass" page in YouTube's settings, listed in the Tweaks group of PoomSmart's
-// YouGroupSettings when that's installed (as in YTPlus builds), otherwise right after General.
+// YouGroupSettings when that's installed (as in YTPlus builds), otherwise just above General (below YTPlus's own page).
 // One switch per feature; changes apply after restarting YouTube (each feature installs its hooks at launch).
 
 #import "Common.h"
@@ -119,8 +119,10 @@ static NSArray *YTGOrderedCategories(id self, SEL _cmd) {
     SEL typeSel = NSSelectorFromString(@"type");
     NSUInteger type = [self respondsToSelector:typeSel] ? ((NSUInteger (*)(id, SEL))objc_msgSend)(self, typeSel) : 0;
     if (type != 1 || [categories containsObject:@(YTGSection)]) return categories;
+    // Just above General: below YTPlus's own page, which it puts at the top.
+    NSUInteger general = [categories indexOfObject:@(1)];
     NSMutableArray *mutableCategories = [categories mutableCopy];
-    [mutableCategories insertObject:@(YTGSection) atIndex:0];
+    [mutableCategories insertObject:@(YTGSection) atIndex:general == NSNotFound ? 0 : general];
     return mutableCategories;
 }
 
