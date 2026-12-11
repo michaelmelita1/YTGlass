@@ -340,6 +340,7 @@ static BOOL TBHEligible(UIScrollView *scrollView, UIView *bar) {
 static IMP OriginalScrollSetContentOffset;
 
 static void TBHScrollSetContentOffset(UIScrollView *receiver, SEL selector, CGPoint offset) {
+    if (THBHoldsOffset(receiver)) return; // YouTube scrolling the feed back to the top mid-scroll (HideTopBar.m)
     ((void (*)(id, SEL, CGPoint))OriginalScrollSetContentOffset)(receiver, selector, offset);
     UIView *bar = TBHBar;
     if (bar == nil) return;

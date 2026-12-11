@@ -106,8 +106,23 @@ static void PGPlaceGlass(UIButton *button) {
 }
 
 // Buttons in the overlay's top row (YouTube's own and ones other tweaks add there).
+// The middle buttons (previous/next, seek) have YouTube's own glass; while the player is briefly short (opening,
+// closing) they can sit above topControlsMaxY, so they're never taken for the top row, and lose any circle given before.
+static BOOL PGMiddleControl(UIView *view) {
+    static Class transport, playback;
+    if (transport == Nil) transport = NSClassFromString(@"YTTransportControlsButtonView");
+    if (playback == Nil) playback = NSClassFromString(@"YTPlaybackButton");
+    return (transport && [view isKindOfClass:transport]) || (playback && [view isKindOfClass:playback]);
+}
+
 static void PGCollectTopButtons(UIView *view, CGFloat maxY, UIView *overlay, Class buttonClass, int depth, NSMutableArray *out) {
     for (UIView *subview in view.subviews) {
+        if (PGMiddleControl(subview)) {
+            for (UIView *button in subview.subviews) {
+                if ([button isKindOfClass:buttonClass]) PGRemoveGlass((UIButton *)button);
+            }
+            continue;
+        }
         if ([subview isKindOfClass:buttonClass]) {
             CGRect frame = [subview convertRect:subview.bounds toView:overlay];
             if (CGRectGetHeight(frame) >= 20.0 && CGRectGetMidY(frame) < maxY) [out addObject:subview];

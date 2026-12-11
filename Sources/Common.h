@@ -76,3 +76,5 @@ void TBHMiniReposition(void);
 
 // HideTopBar.m: YES for a top bar (or wrapper) we made invisible. It still holds the page's search button.
 BOOL TBHTopBarHiddenByUs(UIView *view);
+// YES while YouTube must not move this list (HideTopBar.m: its inset update scrolling it back to the top).
+BOOL THBHoldsOffset(UIScrollView *list);

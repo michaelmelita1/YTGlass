@@ -462,23 +462,30 @@ static UIView *STAppView(UIView *bar) {
     return nil;
 }
 
-// YouTube's bar is shown when it's on screen (YouTube hides it by moving it below the screen).
-static BOOL STBarShown(UIView *bar) {
-    UIWindow *window = bar.window;
-    if (window == nil || bar.hidden || bar.alpha < 0.01) return NO;
-    CGRect frame = [bar convertRect:bar.bounds toView:nil];
-    return CGRectGetMinY(frame) < CGRectGetHeight(window.bounds) - 1.0;
-}
-
-static void STSetHidden(STState *state, BOOL hidden, BOOL animated) {
+// Ours mirrors YouTube's bar: moved down by the same share of the way off the screen as YouTube's has gone. YouTube moves
+// its bar inside its own animations, which our move joins, so the two can't drift apart. UIKit's own tab bar hiding
+// stays out of it (a hide and a show animating over each other could leave the bar hidden for good).
+static void STSync(STState *state) {
     UITabBarController *controller = state.controller;
+    UIView *root = controller.viewIfLoaded, *bar = state.bar;
+    UITabBar *tabBar = controller.tabBar;
+    if (root == nil || bar == nil) return;
     SEL getter = NSSelectorFromString(@"isTabBarHidden"), setter = NSSelectorFromString(@"setTabBarHidden:animated:");
-    if ([controller respondsToSelector:getter] && [controller respondsToSelector:setter]) {
-        if (((BOOL (*)(id, SEL))objc_msgSend)(controller, getter) == hidden) return;
-        ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setter, hidden, animated);
-    } else if (controller.tabBar.hidden != hidden) {
-        controller.tabBar.hidden = hidden;
+    if ([controller respondsToSelector:getter] && [controller respondsToSelector:setter] && ((BOOL (*)(id, SEL))objc_msgSend)(controller, getter)) {
+        ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setter, NO, NO);
     }
+    if (tabBar.hidden) tabBar.hidden = NO;
+    if (tabBar.alpha < 0.01) tabBar.alpha = 1.0;
+    CGFloat gone = 1.0;
+    UIWindow *window = bar.window;
+    if (window && !bar.hidden && bar.alpha >= 0.01) {
+        CGRect frame = [bar convertRect:bar.bounds toView:nil];
+        CGFloat height = MAX(1.0, CGRectGetHeight(frame)), shownTop = CGRectGetHeight(window.bounds) - height;
+        gone = MIN(1.0, MAX(0.0, (CGRectGetMinY(frame) - shownTop) / height));
+    }
+    CGFloat travel = CGRectGetHeight(root.bounds) - CGRectGetMinY([tabBar convertRect:tabBar.bounds toView:root]) + 8.0;
+    CGAffineTransform transform = CGAffineTransformMakeTranslation(0.0, round(gone * MAX(0.0, travel)));
+    if (!CGAffineTransformEqualToTransform(root.transform, transform)) root.transform = transform;
 }
 
 // YouTube's own bar goes invisible (its background, its buttons and YTPlus's bar), staying in place for YouTube's layout.
@@ -503,6 +510,7 @@ static void STLayout(UIView *bar) {
             if ([r isKindOfClass:UIViewController.class]) owner = (UIViewController *)r;
         }
         [controller willMoveToParentViewController:nil];
+        controller.viewIfLoaded.transform = CGAffineTransformIdentity;
         [controller.viewIfLoaded removeFromSuperview];
         [controller removeFromParentViewController];
         if (owner) [owner addChildViewController:controller];
@@ -533,7 +541,7 @@ static void STLayout(UIView *bar) {
             if (item && TBHTabSelected(item)) STSelectIndex(state, i);
         }
     }
-    STSetHidden(state, !STBarShown(bar), NO);
+    STSync(state);
 }
 
 #pragma mark - YouTube's slim status bar
@@ -568,7 +576,7 @@ static void STRememberGlass(void) {
     UITabBarController *controller = STShared.controller;
     UITabBar *tabBar = controller.tabBar;
     SEL hiddenSel = NSSelectorFromString(@"isTabBarHidden");
-    BOOL hidden = tabBar.hidden || ([controller respondsToSelector:hiddenSel] && ((BOOL (*)(id, SEL))objc_msgSend)(controller, hiddenSel));
+    BOOL hidden = tabBar.hidden || controller.viewIfLoaded.transform.ty > 0.5 || ([controller respondsToSelector:hiddenSel] && ((BOOL (*)(id, SEL))objc_msgSend)(controller, hiddenSel));
     if (tabBar.window == nil || hidden) return;
     UIView *glass = STGlass(tabBar);
     CGRect frame = [glass convertRect:glass.bounds toView:nil];
@@ -667,7 +675,7 @@ static IMP OriginalBarSetFrame, OriginalBarSetCenter, OriginalBarSetHidden, Orig
 static void STFollowBar(UIView *bar) {
     STState *state = STShared;
     if (state == nil || state.bar != bar) return;
-    STSetHidden(state, !STBarShown(bar), YES);
+    STSync(state);
 }
 
 static void STBarSetFrame(UIView *self, SEL _cmd, CGRect frame) {
@@ -693,12 +701,12 @@ static void STBarSetAlpha(UIView *self, SEL _cmd, CGFloat alpha) {
 // YouTube hides or shows its bar (on scroll, for the player, or the tab bar autohide): ours goes with it.
 static void STHidePivotBar(UIView *self, SEL _cmd) {
     ((void (*)(id, SEL))OriginalHidePivotBar)(self, _cmd);
-    if (STShared) STSetHidden(STShared, YES, YES);
+    if (STShared) STSync(STShared);
 }
 
 static void STShowPivotBar(UIView *self, SEL _cmd) {
     ((void (*)(id, SEL))OriginalShowPivotBar)(self, _cmd);
-    if (STShared) STSetHidden(STShared, NO, YES);
+    if (STShared) STSync(STShared);
 }
 
 __attribute__((constructor)) static void STInit(void) {

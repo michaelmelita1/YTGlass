@@ -19,6 +19,7 @@ static CGFloat const STPIconGap = 6.0;  // icon to countdown
 @property (nonatomic, strong) UIView *glass;
 @property (nonatomic, strong) UIImageView *icon;
 @property (nonatomic, strong) UILabel *label;
+@property (nonatomic, weak) UIView *actions; // its YTFullscreenActionsView
 @end
 
 static id STPTimer(void) {
@@ -61,17 +62,14 @@ static NSHashTable<YTGSleepPill *> *STPPills;  // every pill made (weak)
 static NSHashTable<UIView *> *STPActionsViews;  // every YTFullscreenActionsView laid out (weak)
 static NSTimer *STPTicker;                    // updates them each second while one is on screen
 static void STPUpdatePill(YTGSleepPill *pill);
+static void STPPlace(UIView *actions, YTGSleepPill *pill);
 
 static void STPTick(void) {
     BOOL shown = NO;
     for (YTGSleepPill *pill in STPPills.allObjects) {
         if (pill.window == nil) continue;
-        STPUpdatePill(pill);
-        if (!pill.hidden) { // its width follows the countdown (9:59 to 10:00); it stays where it starts
-            CGRect frame = pill.frame;
-            frame.size.width = [pill sizeThatFits:frame.size].width;
-            if (!CGRectEqualToRect(pill.frame, frame)) pill.frame = frame;
-        }
+        if (pill.actions) STPPlace(pill.actions, pill);
+        else STPUpdatePill(pill);
         shown = YES;
     }
     if (!shown) {
@@ -158,51 +156,68 @@ static void STPUpdatePill(YTGSleepPill *pill) {
 
 static const void *STPPillKey = &STPPillKey; // YTFullscreenActionsView -> its pill
 
-// YouTube's left pill in the actions view: the frosted glass nearest the left edge.
-static UIView *STPLeftGlass(UIView *view, UIView *root, Class glassClass, int depth) {
-    UIView *best = nil;
+// YouTube's glass on the left half of the actions view (like / dislike / comments / save; YouTube sometimes splits them
+// into more than one pill), in no order.
+static void STPLeftGlasses(UIView *view, UIView *root, Class glassClass, int depth, NSMutableArray<UIView *> *found) {
     for (UIView *subview in view.subviews) {
         if (subview.hidden || [subview isKindOfClass:YTGSleepPill.class]) continue;
-        UIView *found = [subview isKindOfClass:glassClass] ? subview : (depth > 0 ? STPLeftGlass(subview, root, glassClass, depth - 1) : nil);
-        if (found == nil || CGRectGetWidth(found.bounds) < 40.0) continue;
-        if (best == nil || CGRectGetMinX([found convertRect:found.bounds toView:root]) < CGRectGetMinX([best convertRect:best.bounds toView:root])) best = found;
+        if ([subview isKindOfClass:glassClass]) {
+            CGRect frame = [subview convertRect:subview.bounds toView:root];
+            if (CGRectGetWidth(frame) >= 40.0 && CGRectGetMidX(frame) < CGRectGetMidX(root.bounds)) [found addObject:subview];
+        } else if (depth > 0) {
+            STPLeftGlasses(subview, root, glassClass, depth - 1, found);
+        }
     }
-    return best;
 }
 
 static IMP OriginalActionsLayout;
+
+// Beside the rightmost of YouTube's left pills, inside the leftmost one's node view so it fades with them. Done on every
+// layout of the actions view and every second: YouTube widens its pill later (a like count loading) without laying the
+// actions view out again.
+static void STPPlace(UIView *actions, YTGSleepPill *pill) {
+    static Class glassClass;
+    if (glassClass == Nil) glassClass = NSClassFromString(@"YTFrostedGlassView");
+    NSMutableArray<UIView *> *glasses = [NSMutableArray array];
+    if (glassClass) STPLeftGlasses(actions, actions, glassClass, 5, glasses);
+    UIView *first = nil;
+    CGRect left = CGRectNull;
+    for (UIView *glass in glasses) {
+        CGRect frame = [glass convertRect:glass.bounds toView:actions];
+        if (first == nil || CGRectGetMinX(frame) < CGRectGetMinX([first convertRect:first.bounds toView:actions])) first = glass;
+        left = CGRectUnion(left, frame);
+    }
+    if (first == nil) {
+        pill.hidden = YES;
+        return;
+    }
+    UIView *holder = first.superview.superview ?: actions;
+    if (pill.superview != holder) [holder addSubview:pill];
+    else if (holder.subviews.lastObject != pill) [holder bringSubviewToFront:pill];
+    STPUpdatePill(pill);
+    if (pill.hidden) return;
+    CGRect firstFrame = [first convertRect:first.bounds toView:holder];
+    CGFloat maxX = CGRectGetMaxX([actions convertRect:left toView:holder]);
+    CGSize size = [pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGRectGetHeight(firstFrame))];
+    CGRect frame = CGRectMake(maxX + STPGap, CGRectGetMinY(firstFrame), size.width, CGRectGetHeight(firstFrame));
+    if (!CGRectEqualToRect(pill.frame, frame)) pill.frame = frame;
+    STPStartTicker();
+}
 
 static void STPActionsLayout(UIView *self, SEL _cmd) {
     if (OriginalActionsLayout) ((void (*)(id, SEL))OriginalActionsLayout)(self, _cmd);
     if (STPActionsViews == nil) STPActionsViews = [NSHashTable weakObjectsHashTable];
     [STPActionsViews addObject:self];
     YTGSleepPill *pill = objc_getAssociatedObject(self, STPPillKey);
-    id timer = STPTimer();
-    if (pill == nil && !STPRunning(timer)) return;
-    static Class glassClass;
-    if (glassClass == Nil) glassClass = NSClassFromString(@"YTFrostedGlassView");
-    UIView *glass = glassClass ? STPLeftGlass(self, self, glassClass, 5) : nil;
-    if (glass == nil) {
-        pill.hidden = YES;
-        return;
-    }
     if (pill == nil) {
+        if (!STPRunning(STPTimer())) return;
         pill = [[YTGSleepPill alloc] initWithFrame:CGRectZero];
+        pill.actions = self;
         objc_setAssociatedObject(self, STPPillKey, pill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (STPPills == nil) STPPills = [NSHashTable weakObjectsHashTable];
         [STPPills addObject:pill];
     }
-    // Beside YouTube's pill, inside the same node view so it fades with it.
-    UIView *holder = glass.superview.superview ?: self;
-    if (pill.superview != holder) [holder addSubview:pill];
-    else if (holder.subviews.lastObject != pill) [holder bringSubviewToFront:pill];
-    STPUpdatePill(pill);
-    if (pill.hidden) return;
-    CGRect anchor = [glass convertRect:glass.bounds toView:holder];
-    CGSize size = [pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGRectGetHeight(anchor))];
-    CGRect frame = CGRectMake(CGRectGetMaxX(anchor) + STPGap, CGRectGetMinY(anchor), size.width, CGRectGetHeight(anchor));
-    if (!CGRectEqualToRect(pill.frame, frame)) pill.frame = frame;
-    STPStartTicker();
+    STPPlace(self, pill);
 }
 
 // YTPlus's purple bar: not shown (the pill stands in for it in full screen).

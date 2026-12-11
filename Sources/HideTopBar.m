@@ -406,10 +406,43 @@ static void THBHookEffectiveBase(void) {
 static IMP OriginalUpdateInsets, OriginalListSetInset;
 static int THBUpdatingInsets;
 
+// With some server configs it also scrolls the list back to the top while it does so. Since its inset never matches
+// ours, that happened on layouts in the middle of scrolling: the feed jumped back and kept bouncing. Away from the
+// top, YouTube's moves of the list are ignored while it updates (TabBarAutoHide.m's offset hook asks
+// THBHoldsOffset); anything that still moved it is put back through its bounds, so the tab bar's scroll tracking
+// doesn't see a move. Putting it back through contentOffset hid the bar, whose layout re-ran this update from inside
+// itself until the stack ran out (a crash with Hide Home Tabs on).
+static UIScrollView *THBMainList(UIView *root, UIWindow *window);
+static __weak UIScrollView *THBHeldList;
+
+BOOL THBHoldsOffset(UIScrollView *list) {
+    return list != nil && list == THBHeldList;
+}
+
 static void THBUpdateInsets(id self, SEL _cmd) {
+    if (THBUpdatingInsets) { ((void (*)(id, SEL))OriginalUpdateInsets)(self, _cmd); return; }
+    static Class listClass;
+    if (listClass == Nil) listClass = NSClassFromString(@"YTAsyncCollectionView");
+    UIScrollView *list = THBIvarMatching(self, ^BOOL(id value) {
+        return [value isKindOfClass:UIScrollView.class] && objc_getAssociatedObject(value, THBListTargetKey) != nil;
+    });
+    if (list == nil) {
+        UIView *view = [self respondsToSelector:@selector(view)] ? [(UIViewController *)self viewIfLoaded] : nil;
+        UIView *child = view ? THBCall(view, @"childView") : nil;
+        if ([child isKindOfClass:UIView.class] && view.window) list = THBMainList(child, view.window);
+    }
+    if (list && listClass && ![list isKindOfClass:listClass]) list = nil;
+    CGPoint offset = list.contentOffset;
+    BOOL awayFromTop = list && offset.y > -list.adjustedContentInset.top + 1.0;
     THBUpdatingInsets++;
     ((void (*)(id, SEL))OriginalUpdateInsets)(self, _cmd);
+    THBHeldList = nil;
     THBUpdatingInsets--;
+    if (awayFromTop && !CGPointEqualToPoint(list.contentOffset, offset)) {
+        CGRect bounds = list.bounds;
+        bounds.origin = offset;
+        list.bounds = bounds;
+    }
 }
 
 static void THBListSetInset(UIScrollView *self, SEL _cmd, UIEdgeInsets inset) {
@@ -420,7 +453,24 @@ static void THBListSetInset(UIScrollView *self, SEL _cmd, UIEdgeInsets inset) {
     ((void (*)(id, SEL, UIEdgeInsets))OriginalListSetInset)(self, _cmd, inset);
 }
 
+// After a scroll YouTube snaps its top bar fully in or out with a display link that lays the page out on every
+// frame (-[YTScrollableNavigationController startHeaderSnapHiding:tabs:]). On pages whose bar we removed there's
+// nothing to snap; on Home's older layout (Hide Home Tabs) each of those layouts also re-ran the inset update and
+// made scrolling lag. Pages that still show YouTube's bar (search) keep snapping.
+static IMP OriginalHeaderSnap;
+
+static void THBHeaderSnap(id self, SEL _cmd, BOOL hiding, id tabs) {
+    Ivar ivar = class_getInstanceVariable(object_getClass(self), "_lastScrollView");
+    id list = ivar ? object_getIvar(self, ivar) : nil;
+    UIView *combo = [list isKindOfClass:UIView.class] ? THBCombo(list) : nil;
+    if (combo && THBHiddenHeader(combo)) return;
+    ((void (*)(id, SEL, BOOL, id))OriginalHeaderSnap)(self, _cmd, hiding, tabs);
+}
+
 static void THBHookUpdateInsets(void) {
+    Class navigation = NSClassFromString(@"YTScrollableNavigationController");
+    Method snap = navigation ? class_getInstanceMethod(navigation, NSSelectorFromString(@"startHeaderSnapHiding:tabs:")) : NULL;
+    if (snap && strcmp(method_getTypeEncoding(snap), "v28@0:8B16@20") == 0) TBHHookMethod(navigation, @"startHeaderSnapHiding:tabs:", (IMP)THBHeaderSnap, &OriginalHeaderSnap);
     Class controller = NSClassFromString(@"YTHeaderContentComboViewController");
     Class list = NSClassFromString(@"YTAsyncCollectionView");
     if (controller == Nil || list == Nil || ![controller instancesRespondToSelector:NSSelectorFromString(@"updateCollectionViewInsetsIfNeeded")]) return;
