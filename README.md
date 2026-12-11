@@ -84,6 +84,7 @@ Pure Objective-C runtime swizzling, no CydiaSubstrate/ElleKit dependency. See `L
 
 ## Changelog
 
+- **0.3.1**: Home no longer jumps back to the top while scrolling (with some of YouTube's server settings); no crash or lag on Home with Hide Home tabs on; the Liquid Glass Tab Bar follows YouTube's own bar, so it can't stay hidden after quick scrolls; YouTube's floating tab bar is kept off, so the Liquid Glass Tab Bar keeps working; no double glass bubble on the player's middle button; the sleep timer pill sits in the right place.
 - **0.3.0**: for YTPlus 6.0.1 and YouTube 21.47.6; fixes YouTube freezing and getting closed (often when leaving the app or coming back to it) when Hide Navigation bar and YouTube 21.47's Home kept laying each other out; YTPlus's sleep timer countdown is a glass pill beside the like / dislike pill in full screen instead of the purple bar; the YTGlass settings page sits just above General.
 - **0.2.9**: tapping the chosen tab takes the page to the top, then back to the tab's first page (a channel or search results); a workaround for YTPlus crashes in YouTube's feed loading; Hide AI channels no longer stops Subscriptions from loading more, and History keeps their videos out; rate-limited DeArrow lookups are tried again.
 - **0.2.8**: the mini player docks above the Liquid Glass Tab Bar (or the bottom of the screen when the bar is hidden, or YTPlus's countdown) by the position YouTube gives it, so it stays put when YouTube lays it out again; scroll tracking follows only YouTube's feed lists instead of every scroll view.
